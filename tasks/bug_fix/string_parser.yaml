@@ -1,0 +1,165 @@
+task:
+  id: "fix-string-parser_013"
+  description: "Fix a key-value string parser that mishandles quoted values and escaped characters"
+  category: bug_fix
+  difficulty: medium
+
+  setup:
+    files:
+      - path: "kvparser.py"
+        content: |
+          def parse_kv_string(s: str) -> dict[str, str]:
+              """Parse a key=value string into a dict.
+
+              Supports:
+              - Simple: key=value
+              - Quoted values: key="value with spaces"
+              - Multiple pairs separated by spaces
+              - Escaped quotes: key="value \\"with\\" quotes"
+
+              Example: 'name=John age=30 bio="likes coding"'
+              -> {"name": "John", "age": "30", "bio": "likes coding"}
+              """
+              result = {}
+              i = 0
+
+              while i < len(s):
+                  # Skip whitespace
+                  while i < len(s) and s[i] == " ":
+                      i += 1
+                  if i >= len(s):
+                      break
+
+                  # Read key
+                  key_start = i
+                  while i < len(s) and s[i] != "=":
+                      i += 1
+                  key = s[key_start:i]
+                  i += 1  # skip '='
+
+                  # Read value
+                  if i < len(s) and s[i] == '"':
+                      # Quoted value
+                      i += 1  # skip opening quote
+                      val_start = i
+                      while i < len(s) and s[i] != '"':
+                          i += 1
+                      # Bug: doesn't handle escaped quotes
+                      value = s[val_start:i]
+                      i += 1  # skip closing quote
+                  else:
+                      # Unquoted value
+                      val_start = i
+                      while i < len(s) and s[i] != " ":
+                          i += 1
+                      value = s[val_start:i]
+
+                  result[key] = value
+
+              return result
+      - path: "test_kvparser.py"
+        content: |
+          import pytest
+          from kvparser import parse_kv_string
+
+
+          def test_simple():
+              assert parse_kv_string("name=John") == {"name": "John"}
+
+          def test_multiple():
+              result = parse_kv_string("name=John age=30")
+              assert result == {"name": "John", "age": "30"}
+
+          def test_quoted():
+              result = parse_kv_string('bio="likes coding"')
+              assert result == {"bio": "likes coding"}
+
+          def test_mixed():
+              result = parse_kv_string('name=John bio="likes coding" age=30')
+              assert result == {"name": "John", "bio": "likes coding", "age": "30"}
+
+          def test_escaped_quotes():
+              result = parse_kv_string(r'msg="he said \"hello\""')
+              assert result == {"msg": 'he said "hello"'}
+
+          def test_escaped_backslash():
+              result = parse_kv_string(r'path="C:\\Users\\test"')
+              assert result == {"path": r"C:\Users\test"}
+
+          def test_empty_value():
+              result = parse_kv_string('key=""')
+              assert result == {"key": ""}
+
+          def test_empty_string():
+              assert parse_kv_string("") == {}
+
+          def test_multiple_spaces():
+              result = parse_kv_string("a=1   b=2")
+              assert result == {"a": "1", "b": "2"}
+
+          def test_value_with_equals():
+              result = parse_kv_string('eq="a=b"')
+              assert result == {"eq": "a=b"}
+
+  prompt: "The key-value parser in kvparser.py doesn't handle escaped quotes or backslashes correctly inside quoted values. Fix it so escaped characters work properly. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "kvparser.py"
+        content: |
+          def parse_kv_string(s: str) -> dict[str, str]:
+              """Parse a key=value string into a dict.
+
+              Supports quoted values with escaped quotes and backslashes.
+              """
+              result = {}
+              i = 0
+
+              while i < len(s):
+                  while i < len(s) and s[i] == " ":
+                      i += 1
+                  if i >= len(s):
+                      break
+
+                  key_start = i
+                  while i < len(s) and s[i] != "=":
+                      i += 1
+                  key = s[key_start:i]
+                  i += 1
+
+                  if i < len(s) and s[i] == '"':
+                      i += 1
+                      chars = []
+                      while i < len(s):
+                          if s[i] == "\\" and i + 1 < len(s):
+                              chars.append(s[i + 1])
+                              i += 2
+                          elif s[i] == '"':
+                              i += 1
+                              break
+                          else:
+                              chars.append(s[i])
+                              i += 1
+                      value = "".join(chars)
+                  else:
+                      val_start = i
+                      while i < len(s) and s[i] != " ":
+                          i += 1
+                      value = s[val_start:i]
+
+                  result[key] = value
+
+              return result
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_kvparser.py -v"
+    - type: static_analysis
+      commands: ["ruff check kvparser.py"]
+    - type: llm_rubric
+      rubric: "Does the fix correctly handle: escaped quotes inside quoted values, escaped backslashes, and the existing simple/quoted cases? Is the parsing logic clean and correct?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

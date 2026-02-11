@@ -1,0 +1,130 @@
+task:
+  id: "fix-sorting-logic_003"
+  description: "Fix a broken merge sort implementation that produces incorrect output on certain inputs"
+  category: bug_fix
+  difficulty: medium
+
+  setup:
+    files:
+      - path: "sort.py"
+        content: |
+          def merge_sort(arr: list[int]) -> list[int]:
+              """Sort array using merge sort algorithm."""
+              if len(arr) <= 1:
+                  return arr
+
+              mid = len(arr) // 2
+              left = merge_sort(arr[:mid])
+              right = merge_sort(arr[mid:])
+
+              return merge(left, right)
+
+          def merge(left: list[int], right: list[int]) -> list[int]:
+              """Merge two sorted arrays into one sorted array."""
+              result = []
+              i = j = 0
+
+              while i < len(left) and j < len(right):
+                  if left[i] < right[j]:  # Bug: should be <= to maintain stability
+                      result.append(left[i])
+                      i += 1
+                  else:
+                      result.append(right[j])
+                      j += 1
+
+              # Bug: only appends remaining from one side
+              while i < len(left):
+                  result.append(left[i])
+                  i += 1
+              # Missing: while j < len(right) — right remainder is dropped!
+
+              return result
+      - path: "test_sort.py"
+        content: |
+          import pytest
+          from sort import merge_sort
+
+          def test_basic():
+              assert merge_sort([3, 1, 4, 1, 5]) == [1, 1, 3, 4, 5]
+
+          def test_sorted():
+              assert merge_sort([1, 2, 3, 4, 5]) == [1, 2, 3, 4, 5]
+
+          def test_reversed():
+              assert merge_sort([5, 4, 3, 2, 1]) == [1, 2, 3, 4, 5]
+
+          def test_duplicates():
+              assert merge_sort([3, 3, 3, 1, 1]) == [1, 1, 3, 3, 3]
+
+          def test_single():
+              assert merge_sort([42]) == [42]
+
+          def test_empty():
+              assert merge_sort([]) == []
+
+          def test_negative():
+              assert merge_sort([-3, -1, -4, -1, -5]) == [-5, -4, -3, -1, -1]
+
+          def test_mixed():
+              assert merge_sort([0, -1, 3, -2, 2]) == [-2, -1, 0, 2, 3]
+
+          def test_large():
+              import random
+              random.seed(42)
+              arr = [random.randint(-1000, 1000) for _ in range(100)]
+              assert merge_sort(arr) == sorted(arr)
+
+          def test_all_same():
+              assert merge_sort([7, 7, 7, 7]) == [7, 7, 7, 7]
+
+  prompt: "The merge sort in sort.py produces incorrect results for some inputs. Find and fix the bug(s). Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "sort.py"
+        content: |
+          def merge_sort(arr: list[int]) -> list[int]:
+              """Sort array using merge sort algorithm."""
+              if len(arr) <= 1:
+                  return arr
+
+              mid = len(arr) // 2
+              left = merge_sort(arr[:mid])
+              right = merge_sort(arr[mid:])
+
+              return merge(left, right)
+
+          def merge(left: list[int], right: list[int]) -> list[int]:
+              """Merge two sorted arrays into one sorted array."""
+              result = []
+              i = j = 0
+
+              while i < len(left) and j < len(right):
+                  if left[i] <= right[j]:
+                      result.append(left[i])
+                      i += 1
+                  else:
+                      result.append(right[j])
+                      j += 1
+
+              while i < len(left):
+                  result.append(left[i])
+                  i += 1
+              while j < len(right):
+                  result.append(right[j])
+                  j += 1
+
+              return result
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_sort.py -v"
+    - type: static_analysis
+      commands: ["ruff check sort.py"]
+    - type: llm_rubric
+      rubric: "Did the agent find both bugs (missing right-side append loop, and < vs <= for stability)? Is the fix correct and minimal?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

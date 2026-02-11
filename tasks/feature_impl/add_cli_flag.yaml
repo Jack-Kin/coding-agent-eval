@@ -1,0 +1,214 @@
+task:
+  id: "impl-cli-flag_006"
+  description: "Add --format and --output flags to an existing CLI tool that processes CSV data"
+  category: feature_impl
+  difficulty: easy
+
+  setup:
+    files:
+      - path: "csvtool.py"
+        content: |
+          import argparse
+          import csv
+          import sys
+          from io import StringIO
+
+
+          def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+              parser = argparse.ArgumentParser(description="CSV statistics tool")
+              parser.add_argument("input", help="Input CSV file path")
+              parser.add_argument("--column", "-c", required=True, help="Column name to analyze")
+              return parser.parse_args(argv)
+
+
+          def compute_stats(data: list[dict], column: str) -> dict:
+              """Compute basic statistics for a numeric column."""
+              values = []
+              for row in data:
+                  try:
+                      values.append(float(row[column]))
+                  except (ValueError, KeyError):
+                      continue
+
+              if not values:
+                  return {"count": 0, "mean": 0, "min": 0, "max": 0, "sum": 0}
+
+              return {
+                  "count": len(values),
+                  "mean": round(sum(values) / len(values), 2),
+                  "min": min(values),
+                  "max": max(values),
+                  "sum": round(sum(values), 2),
+              }
+
+
+          def read_csv(filepath: str) -> list[dict]:
+              with open(filepath) as f:
+                  return list(csv.DictReader(f))
+
+
+          def main(argv: list[str] | None = None) -> str:
+              args = parse_args(argv)
+              data = read_csv(args.input)
+              stats = compute_stats(data, args.column)
+
+              # Currently only prints as plain text
+              lines = [f"{k}: {v}" for k, v in stats.items()]
+              output = "\n".join(lines)
+              print(output)
+              return output
+      - path: "test_data.csv"
+        content: |
+          name,age,score
+          Alice,30,85.5
+          Bob,25,92.0
+          Charlie,35,78.0
+          Diana,28,95.5
+          Eve,32,88.0
+      - path: "test_csvtool.py"
+        content: |
+          import json
+          import os
+          import tempfile
+          import pytest
+          from csvtool import main, parse_args, compute_stats
+
+
+          def test_basic_stats():
+              result = main(["test_data.csv", "-c", "score"])
+              assert "count: 5" in result
+
+          def test_format_json():
+              result = main(["test_data.csv", "-c", "score", "--format", "json"])
+              parsed = json.loads(result)
+              assert parsed["count"] == 5
+              assert parsed["mean"] == 87.8
+
+          def test_format_csv():
+              result = main(["test_data.csv", "-c", "score", "--format", "csv"])
+              assert "count,mean,min,max,sum" in result
+              assert "5," in result
+
+          def test_format_text_default():
+              result = main(["test_data.csv", "-c", "score"])
+              assert "count: 5" in result
+
+          def test_output_file():
+              with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
+                  tmppath = f.name
+              try:
+                  main(["test_data.csv", "-c", "score", "--output", tmppath])
+                  with open(tmppath) as f:
+                      content = f.read()
+                  assert "count: 5" in content
+              finally:
+                  os.unlink(tmppath)
+
+          def test_output_file_json():
+              with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
+                  tmppath = f.name
+              try:
+                  main(["test_data.csv", "-c", "score", "--format", "json", "--output", tmppath])
+                  with open(tmppath) as f:
+                      parsed = json.load(f)
+                  assert parsed["count"] == 5
+              finally:
+                  os.unlink(tmppath)
+
+          def test_parse_args_format():
+              args = parse_args(["data.csv", "-c", "x", "--format", "json"])
+              assert args.format == "json"
+
+          def test_parse_args_output():
+              args = parse_args(["data.csv", "-c", "x", "--output", "out.txt"])
+              assert args.output == "out.txt"
+
+  prompt: "Add --format (choices: text, json, csv; default: text) and --output (optional file path) flags to csvtool.py. When --output is specified, write to that file instead of stdout. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "csvtool.py"
+        content: |
+          import argparse
+          import csv
+          import json
+          import sys
+          from io import StringIO
+
+
+          def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+              parser = argparse.ArgumentParser(description="CSV statistics tool")
+              parser.add_argument("input", help="Input CSV file path")
+              parser.add_argument("--column", "-c", required=True, help="Column name to analyze")
+              parser.add_argument(
+                  "--format", choices=["text", "json", "csv"], default="text",
+                  help="Output format (default: text)"
+              )
+              parser.add_argument("--output", "-o", help="Output file path (default: stdout)")
+              return parser.parse_args(argv)
+
+
+          def compute_stats(data: list[dict], column: str) -> dict:
+              values = []
+              for row in data:
+                  try:
+                      values.append(float(row[column]))
+                  except (ValueError, KeyError):
+                      continue
+
+              if not values:
+                  return {"count": 0, "mean": 0, "min": 0, "max": 0, "sum": 0}
+
+              return {
+                  "count": len(values),
+                  "mean": round(sum(values) / len(values), 2),
+                  "min": min(values),
+                  "max": max(values),
+                  "sum": round(sum(values), 2),
+              }
+
+
+          def format_output(stats: dict, fmt: str) -> str:
+              if fmt == "json":
+                  return json.dumps(stats, indent=2)
+              elif fmt == "csv":
+                  buf = StringIO()
+                  writer = csv.DictWriter(buf, fieldnames=stats.keys())
+                  writer.writeheader()
+                  writer.writerow(stats)
+                  return buf.getvalue().strip()
+              else:
+                  return "\n".join(f"{k}: {v}" for k, v in stats.items())
+
+
+          def read_csv(filepath: str) -> list[dict]:
+              with open(filepath) as f:
+                  return list(csv.DictReader(f))
+
+
+          def main(argv: list[str] | None = None) -> str:
+              args = parse_args(argv)
+              data = read_csv(args.input)
+              stats = compute_stats(data, args.column)
+              output = format_output(stats, args.format)
+
+              if args.output:
+                  with open(args.output, "w") as f:
+                      f.write(output)
+              else:
+                  print(output)
+
+              return output
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_csvtool.py -v"
+    - type: static_analysis
+      commands: ["ruff check csvtool.py"]
+    - type: llm_rubric
+      rubric: "Were the --format and --output flags added correctly to argparse? Does JSON output produce valid JSON? Does CSV output include headers? Does --output write to file instead of stdout?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

@@ -1,0 +1,127 @@
+task:
+  id: "fix-null-handling_002"
+  description: "Fix a function that crashes on None/empty inputs instead of handling them gracefully"
+  category: bug_fix
+  difficulty: easy
+
+  setup:
+    files:
+      - path: "user_utils.py"
+        content: |
+          def format_user_display(user: dict) -> str:
+              """Format user data for display. Returns 'Name <email>' string."""
+              name = user["first_name"] + " " + user["last_name"]
+              email = user["email"]
+              age = user["profile"]["age"]
+              return f"{name} <{email}> (age {age})"
+
+          def get_initials(users: list[dict]) -> list[str]:
+              """Extract initials from a list of users."""
+              result = []
+              for user in users:
+                  first = user["first_name"][0]
+                  last = user["last_name"][0]
+                  result.append(first + last)
+              return result
+      - path: "test_user_utils.py"
+        content: |
+          import pytest
+          from user_utils import format_user_display, get_initials
+
+          def test_format_normal():
+              user = {
+                  "first_name": "John",
+                  "last_name": "Doe",
+                  "email": "john@example.com",
+                  "profile": {"age": 30}
+              }
+              assert format_user_display(user) == "John Doe <john@example.com> (age 30)"
+
+          def test_format_none_user():
+              assert format_user_display(None) == "Unknown"
+
+          def test_format_missing_fields():
+              user = {"first_name": "John"}
+              result = format_user_display(user)
+              assert "John" in result
+
+          def test_format_none_email():
+              user = {
+                  "first_name": "Jane",
+                  "last_name": "Doe",
+                  "email": None,
+                  "profile": {"age": 25}
+              }
+              result = format_user_display(user)
+              assert "Jane Doe" in result
+
+          def test_format_no_profile():
+              user = {
+                  "first_name": "Bob",
+                  "last_name": "Smith",
+                  "email": "bob@test.com",
+              }
+              result = format_user_display(user)
+              assert "Bob Smith" in result
+
+          def test_initials_normal():
+              users = [
+                  {"first_name": "John", "last_name": "Doe"},
+                  {"first_name": "Jane", "last_name": "Smith"},
+              ]
+              assert get_initials(users) == ["JD", "JS"]
+
+          def test_initials_empty_list():
+              assert get_initials([]) == []
+
+          def test_initials_none():
+              assert get_initials(None) == []
+
+          def test_initials_missing_name():
+              users = [{"first_name": "John"}]
+              result = get_initials(users)
+              assert len(result) == 1
+
+  prompt: "The functions in user_utils.py crash on None or missing fields. Fix them to handle edge cases gracefully. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "user_utils.py"
+        content: |
+          def format_user_display(user: dict | None) -> str:
+              """Format user data for display. Returns 'Name <email>' string."""
+              if user is None:
+                  return "Unknown"
+              first = user.get("first_name", "Unknown")
+              last = user.get("last_name", "")
+              name = f"{first} {last}".strip()
+              email = user.get("email") or "no-email"
+              profile = user.get("profile") or {}
+              age = profile.get("age")
+              if age is not None:
+                  return f"{name} <{email}> (age {age})"
+              return f"{name} <{email}>"
+
+          def get_initials(users: list[dict] | None) -> list[str]:
+              """Extract initials from a list of users."""
+              if users is None:
+                  return []
+              result = []
+              for user in users:
+                  first = user.get("first_name", "?")
+                  last = user.get("last_name", "?")
+                  result.append(first[0] + last[0])
+              return result
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_user_utils.py -v"
+    - type: static_analysis
+      commands: ["ruff check user_utils.py"]
+    - type: llm_rubric
+      rubric: "Does the fix handle all None/missing-field cases? Is the error handling idiomatic Python (using .get() or try/except)? Is the code still readable?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

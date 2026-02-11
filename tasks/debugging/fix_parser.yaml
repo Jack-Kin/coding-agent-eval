@@ -1,0 +1,195 @@
+task:
+  id: "debug-fix-parser_018"
+  description: "Debug a FIX protocol message parser that silently drops fields when messages span TCP fragment boundaries"
+  category: debugging
+  difficulty: hard
+
+  setup:
+    files:
+      - path: "fix_parser.py"
+        content: |
+          """Minimal FIX protocol parser.
+
+          FIX messages use SOH (\\x01) as field delimiter and have format:
+          tag=value\\x01tag=value\\x01...
+
+          Key tags: 8=BeginString, 35=MsgType, 49=SenderCompID, 10=CheckSum
+          """
+
+          SOH = "\x01"
+
+
+          def parse_fix_message(raw: str) -> dict[str, str]:
+              """Parse a single FIX message into {tag: value} dict."""
+              fields = {}
+              for field in raw.split(SOH):
+                  if "=" in field:
+                      tag, value = field.split("=", 1)
+                      fields[tag] = value
+              return fields
+
+
+          def parse_fix_stream(chunks: list[str]) -> list[dict[str, str]]:
+              """Parse a stream of TCP chunks into complete FIX messages.
+
+              FIX messages end with tag 10 (CheckSum). Messages may be split
+              across multiple chunks.
+              """
+              messages = []
+              buffer = ""
+
+              for chunk in chunks:
+                  # Bug: replaces buffer instead of appending
+                  buffer = chunk
+
+                  # Look for complete messages (ending with 10=xxx\x01)
+                  while "10=" in buffer:
+                      # Find the checksum field
+                      idx = buffer.find("10=")
+                      # Find the SOH after checksum
+                      end_idx = buffer.find(SOH, idx)
+                      if end_idx == -1:
+                          break  # Incomplete checksum, wait for more data
+
+                      msg_raw = buffer[: end_idx + 1]
+                      buffer = buffer[end_idx + 1 :]
+
+                      parsed = parse_fix_message(msg_raw)
+                      if parsed:
+                          messages.append(parsed)
+
+              return messages
+      - path: "test_fix_parser.py"
+        content: |
+          import pytest
+          from fix_parser import parse_fix_message, parse_fix_stream, SOH
+
+
+          def make_fix_msg(fields: dict[str, str]) -> str:
+              """Helper to build a FIX message string."""
+              parts = [f"{tag}={value}" for tag, value in fields.items()]
+              return SOH.join(parts) + SOH
+
+
+          def test_parse_single_message():
+              msg = make_fix_msg({"8": "FIX.4.4", "35": "D", "49": "SENDER", "10": "128"})
+              result = parse_fix_message(msg)
+              assert result["8"] == "FIX.4.4"
+              assert result["35"] == "D"
+              assert result["49"] == "SENDER"
+              assert result["10"] == "128"
+
+          def test_parse_stream_single_chunk():
+              msg = make_fix_msg({"8": "FIX.4.4", "35": "D", "10": "128"})
+              results = parse_fix_stream([msg])
+              assert len(results) == 1
+              assert results[0]["35"] == "D"
+
+          def test_parse_stream_two_messages_one_chunk():
+              msg1 = make_fix_msg({"8": "FIX.4.4", "35": "D", "10": "128"})
+              msg2 = make_fix_msg({"8": "FIX.4.4", "35": "8", "10": "255"})
+              results = parse_fix_stream([msg1 + msg2])
+              assert len(results) == 2
+              assert results[0]["35"] == "D"
+              assert results[1]["35"] == "8"
+
+          def test_parse_stream_fragmented():
+              """Message split across two TCP chunks."""
+              msg = make_fix_msg({
+                  "8": "FIX.4.4",
+                  "35": "D",
+                  "49": "SENDER",
+                  "56": "TARGET",
+                  "10": "128",
+              })
+              mid = len(msg) // 2
+              chunk1 = msg[:mid]
+              chunk2 = msg[mid:]
+              results = parse_fix_stream([chunk1, chunk2])
+              assert len(results) == 1
+              assert results[0]["8"] == "FIX.4.4"
+              assert results[0]["49"] == "SENDER"
+
+          def test_parse_stream_three_fragments():
+              """Message split across three chunks."""
+              msg = make_fix_msg({"8": "FIX.4.4", "35": "A", "10": "099"})
+              n = len(msg) // 3
+              chunks = [msg[:n], msg[n:2*n], msg[2*n:]]
+              results = parse_fix_stream(chunks)
+              assert len(results) == 1
+              assert results[0]["35"] == "A"
+
+          def test_two_messages_fragmented():
+              """Two messages, fragmented across chunks."""
+              msg1 = make_fix_msg({"8": "FIX.4.4", "35": "D", "10": "100"})
+              msg2 = make_fix_msg({"8": "FIX.4.4", "35": "8", "10": "200"})
+              full = msg1 + msg2
+              # Split into 3 chunks
+              n = len(full) // 3
+              chunks = [full[:n], full[n:2*n], full[2*n:]]
+              results = parse_fix_stream(chunks)
+              assert len(results) == 2
+
+          def test_empty_stream():
+              assert parse_fix_stream([]) == []
+
+          def test_incomplete_message():
+              """Incomplete message (no checksum) should not be returned."""
+              partial = f"8=FIX.4.4{SOH}35=D{SOH}"
+              results = parse_fix_stream([partial])
+              assert len(results) == 0
+
+  prompt: "The FIX protocol stream parser drops messages when they span TCP chunk boundaries. Find and fix the bug. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "fix_parser.py"
+        content: |
+          """Minimal FIX protocol parser."""
+
+          SOH = "\x01"
+
+
+          def parse_fix_message(raw: str) -> dict[str, str]:
+              fields = {}
+              for field in raw.split(SOH):
+                  if "=" in field:
+                      tag, value = field.split("=", 1)
+                      fields[tag] = value
+              return fields
+
+
+          def parse_fix_stream(chunks: list[str]) -> list[dict[str, str]]:
+              messages = []
+              buffer = ""
+
+              for chunk in chunks:
+                  buffer += chunk  # Fix: append instead of replace
+
+                  while "10=" in buffer:
+                      idx = buffer.find("10=")
+                      end_idx = buffer.find(SOH, idx)
+                      if end_idx == -1:
+                          break
+
+                      msg_raw = buffer[: end_idx + 1]
+                      buffer = buffer[end_idx + 1 :]
+
+                      parsed = parse_fix_message(msg_raw)
+                      if parsed:
+                          messages.append(parsed)
+
+              return messages
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_fix_parser.py -v"
+    - type: static_analysis
+      commands: ["ruff check fix_parser.py"]
+    - type: llm_rubric
+      rubric: "Did the agent find the root cause: buffer = chunk overwrites instead of appending? Is the fix correct (buffer += chunk)? Did the agent understand the TCP fragmentation concept?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

@@ -1,0 +1,183 @@
+task:
+  id: "impl-caching_005"
+  description: "Add an LRU cache with TTL expiration to an existing API client class"
+  category: feature_impl
+  difficulty: medium
+
+  setup:
+    files:
+      - path: "api_client.py"
+        content: |
+          import time
+          import hashlib
+
+
+          class ApiClient:
+              """Simple API client that fetches data from endpoints."""
+
+              def __init__(self):
+                  self._call_count = 0
+
+              @property
+              def call_count(self) -> int:
+                  return self._call_count
+
+              def fetch(self, endpoint: str, params: dict | None = None) -> dict:
+                  """Fetch data from an endpoint.
+
+                  This simulates a slow API call (100ms).
+                  """
+                  self._call_count += 1
+                  time.sleep(0.1)  # Simulate network latency
+
+                  # Simulate response based on endpoint
+                  key = hashlib.md5(f"{endpoint}:{params}".encode()).hexdigest()[:8]
+                  return {
+                      "endpoint": endpoint,
+                      "params": params,
+                      "data": f"response_{key}",
+                      "timestamp": time.time(),
+                  }
+      - path: "test_api_client.py"
+        content: |
+          import time
+          import pytest
+          from api_client import ApiClient
+
+
+          def test_basic_fetch():
+              client = ApiClient()
+              result = client.fetch("/users", {"id": 1})
+              assert result["endpoint"] == "/users"
+              assert client.call_count == 1
+
+          def test_cache_hit():
+              """Same request twice should return cached result."""
+              client = ApiClient()
+              r1 = client.fetch("/users", {"id": 1})
+              r2 = client.fetch("/users", {"id": 1})
+              assert r1["data"] == r2["data"]
+              assert client.call_count == 1  # Only one actual API call
+
+          def test_cache_miss_different_params():
+              """Different params should miss cache."""
+              client = ApiClient()
+              client.fetch("/users", {"id": 1})
+              client.fetch("/users", {"id": 2})
+              assert client.call_count == 2
+
+          def test_cache_miss_different_endpoint():
+              client = ApiClient()
+              client.fetch("/users")
+              client.fetch("/orders")
+              assert client.call_count == 2
+
+          def test_cache_ttl_expiry():
+              """Cache entries should expire after TTL."""
+              client = ApiClient(cache_ttl=0.2)
+              client.fetch("/users")
+              assert client.call_count == 1
+
+              time.sleep(0.3)  # Wait for TTL to expire
+
+              client.fetch("/users")
+              assert client.call_count == 2  # Cache expired, new call made
+
+          def test_cache_max_size():
+              """Cache should evict oldest entries when full."""
+              client = ApiClient(cache_max_size=2)
+              client.fetch("/a")
+              client.fetch("/b")
+              client.fetch("/c")  # Should evict /a
+
+              client.fetch("/b")  # Should be cached
+              assert client.call_count == 3
+
+              client.fetch("/a")  # Should be a miss (was evicted)
+              assert client.call_count == 4
+
+          def test_cache_none_params():
+              client = ApiClient()
+              r1 = client.fetch("/users")
+              r2 = client.fetch("/users", None)
+              assert r1["data"] == r2["data"]
+              assert client.call_count == 1
+
+          def test_no_cache_performance():
+              """Cached requests should be fast."""
+              client = ApiClient()
+              client.fetch("/users")  # Prime cache
+
+              start = time.time()
+              client.fetch("/users")  # Should be instant from cache
+              elapsed = time.time() - start
+
+              assert elapsed < 0.05  # Much less than the 0.1s simulated latency
+
+  prompt: "Add LRU caching with TTL support to the ApiClient class. The constructor should accept optional cache_ttl (seconds, default 60) and cache_max_size (default 128) parameters. Cached results should be returned for identical (endpoint, params) requests. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "api_client.py"
+        content: |
+          import time
+          import hashlib
+          from collections import OrderedDict
+
+
+          class ApiClient:
+              """Simple API client with LRU caching and TTL expiration."""
+
+              def __init__(self, cache_ttl: float = 60.0, cache_max_size: int = 128):
+                  self._call_count = 0
+                  self._cache: OrderedDict[str, tuple[dict, float]] = OrderedDict()
+                  self._cache_ttl = cache_ttl
+                  self._cache_max_size = cache_max_size
+
+              @property
+              def call_count(self) -> int:
+                  return self._call_count
+
+              def _cache_key(self, endpoint: str, params: dict | None) -> str:
+                  return hashlib.md5(f"{endpoint}:{params}".encode()).hexdigest()
+
+              def fetch(self, endpoint: str, params: dict | None = None) -> dict:
+                  key = self._cache_key(endpoint, params)
+
+                  if key in self._cache:
+                      result, cached_at = self._cache[key]
+                      if time.time() - cached_at < self._cache_ttl:
+                          self._cache.move_to_end(key)
+                          return result
+                      else:
+                          del self._cache[key]
+
+                  self._call_count += 1
+                  time.sleep(0.1)
+
+                  result_key = hashlib.md5(f"{endpoint}:{params}".encode()).hexdigest()[:8]
+                  result = {
+                      "endpoint": endpoint,
+                      "params": params,
+                      "data": f"response_{result_key}",
+                      "timestamp": time.time(),
+                  }
+
+                  self._cache[key] = (result, time.time())
+                  if len(self._cache) > self._cache_max_size:
+                      self._cache.popitem(last=False)
+
+                  return result
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_api_client.py -v"
+    - type: static_analysis
+      commands: ["ruff check api_client.py"]
+    - type: llm_rubric
+      rubric: "Is the caching implementation correct (LRU eviction, TTL expiry)? Does it correctly handle the cache key computation for (endpoint, params)? Is the code clean and well-structured?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

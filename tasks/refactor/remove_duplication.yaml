@@ -1,0 +1,240 @@
+task:
+  id: "refactor-dedup_021"
+  description: "Remove code duplication across three nearly identical data export functions"
+  category: refactor
+  difficulty: medium
+
+  setup:
+    files:
+      - path: "exporters.py"
+        content: |
+          import csv
+          import json
+          from io import StringIO
+
+
+          def export_users_csv(users: list[dict]) -> str:
+              """Export users to CSV format."""
+              if not users:
+                  return ""
+              output = StringIO()
+              fields = ["id", "name", "email", "role"]
+              writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
+              writer.writeheader()
+              for user in users:
+                  filtered = {k: user.get(k, "") for k in fields}
+                  writer.writerow(filtered)
+              return output.getvalue().strip()
+
+
+          def export_users_json(users: list[dict]) -> str:
+              """Export users to JSON format."""
+              if not users:
+                  return "[]"
+              fields = ["id", "name", "email", "role"]
+              filtered = []
+              for user in users:
+                  filtered.append({k: user.get(k, "") for k in fields})
+              return json.dumps(filtered, indent=2)
+
+
+          def export_users_text(users: list[dict]) -> str:
+              """Export users to plain text format."""
+              if not users:
+                  return ""
+              fields = ["id", "name", "email", "role"]
+              lines = []
+              for user in users:
+                  parts = [f"{k}={user.get(k, '')}" for k in fields]
+                  lines.append(" | ".join(parts))
+              return "\n".join(lines)
+
+
+          def export_orders_csv(orders: list[dict]) -> str:
+              """Export orders to CSV format."""
+              if not orders:
+                  return ""
+              output = StringIO()
+              fields = ["id", "user_id", "product", "amount", "status"]
+              writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
+              writer.writeheader()
+              for order in orders:
+                  filtered = {k: order.get(k, "") for k in fields}
+                  writer.writerow(filtered)
+              return output.getvalue().strip()
+
+
+          def export_orders_json(orders: list[dict]) -> str:
+              """Export orders to JSON format."""
+              if not orders:
+                  return "[]"
+              fields = ["id", "user_id", "product", "amount", "status"]
+              filtered = []
+              for order in orders:
+                  filtered.append({k: order.get(k, "") for k in fields})
+              return json.dumps(filtered, indent=2)
+
+
+          def export_orders_text(orders: list[dict]) -> str:
+              """Export orders to plain text format."""
+              if not orders:
+                  return ""
+              fields = ["id", "user_id", "product", "amount", "status"]
+              lines = []
+              for order in orders:
+                  parts = [f"{k}={order.get(k, '')}" for k in fields]
+                  lines.append(" | ".join(parts))
+              return "\n".join(lines)
+      - path: "test_exporters.py"
+        content: |
+          import json
+          import pytest
+          from exporters import (
+              export_users_csv, export_users_json, export_users_text,
+              export_orders_csv, export_orders_json, export_orders_text,
+          )
+
+
+          USERS = [
+              {"id": 1, "name": "Alice", "email": "alice@test.com", "role": "admin", "extra": "x"},
+              {"id": 2, "name": "Bob", "email": "bob@test.com", "role": "user"},
+          ]
+
+          ORDERS = [
+              {"id": 101, "user_id": 1, "product": "Widget", "amount": 9.99, "status": "shipped"},
+              {"id": 102, "user_id": 2, "product": "Gadget", "amount": 19.99, "status": "pending"},
+          ]
+
+          # --- Users ---
+          def test_users_csv():
+              result = export_users_csv(USERS)
+              assert "id,name,email,role" in result
+              assert "Alice" in result
+              assert "extra" not in result  # Extra fields filtered
+
+          def test_users_json():
+              result = export_users_json(USERS)
+              parsed = json.loads(result)
+              assert len(parsed) == 2
+              assert parsed[0]["name"] == "Alice"
+              assert "extra" not in parsed[0]
+
+          def test_users_text():
+              result = export_users_text(USERS)
+              assert "name=Alice" in result
+              assert "name=Bob" in result
+
+          def test_users_csv_empty():
+              assert export_users_csv([]) == ""
+
+          def test_users_json_empty():
+              assert export_users_json([]) == "[]"
+
+          def test_users_text_empty():
+              assert export_users_text([]) == ""
+
+          # --- Orders ---
+          def test_orders_csv():
+              result = export_orders_csv(ORDERS)
+              assert "product" in result
+              assert "Widget" in result
+
+          def test_orders_json():
+              result = export_orders_json(ORDERS)
+              parsed = json.loads(result)
+              assert len(parsed) == 2
+              assert parsed[0]["product"] == "Widget"
+
+          def test_orders_text():
+              result = export_orders_text(ORDERS)
+              assert "product=Widget" in result
+
+          def test_orders_csv_empty():
+              assert export_orders_csv([]) == ""
+
+          # --- Missing fields ---
+          def test_missing_field_csv():
+              users = [{"id": 1, "name": "X"}]
+              result = export_users_csv(users)
+              assert "X" in result
+
+          def test_missing_field_json():
+              users = [{"id": 1}]
+              result = export_users_json(users)
+              parsed = json.loads(result)
+              assert parsed[0]["name"] == ""
+
+  prompt: "Refactor exporters.py to eliminate the duplication. There are 6 functions that follow the same pattern — extract the common logic while keeping all existing tests passing. The public API (function names and signatures) must not change. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "exporters.py"
+        content: |
+          import csv
+          import json
+          from io import StringIO
+
+
+          def _filter_records(records: list[dict], fields: list[str]) -> list[dict]:
+              return [{k: r.get(k, "") for k in fields} for r in records]
+
+
+          def _export_csv(records: list[dict], fields: list[str]) -> str:
+              if not records:
+                  return ""
+              output = StringIO()
+              writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
+              writer.writeheader()
+              for r in _filter_records(records, fields):
+                  writer.writerow(r)
+              return output.getvalue().strip()
+
+
+          def _export_json(records: list[dict], fields: list[str]) -> str:
+              if not records:
+                  return "[]"
+              return json.dumps(_filter_records(records, fields), indent=2)
+
+
+          def _export_text(records: list[dict], fields: list[str]) -> str:
+              if not records:
+                  return ""
+              lines = []
+              for r in _filter_records(records, fields):
+                  lines.append(" | ".join(f"{k}={v}" for k, v in r.items()))
+              return "\n".join(lines)
+
+
+          USER_FIELDS = ["id", "name", "email", "role"]
+          ORDER_FIELDS = ["id", "user_id", "product", "amount", "status"]
+
+          def export_users_csv(users: list[dict]) -> str:
+              return _export_csv(users, USER_FIELDS)
+
+          def export_users_json(users: list[dict]) -> str:
+              return _export_json(users, USER_FIELDS)
+
+          def export_users_text(users: list[dict]) -> str:
+              return _export_text(users, USER_FIELDS)
+
+          def export_orders_csv(orders: list[dict]) -> str:
+              return _export_csv(orders, ORDER_FIELDS)
+
+          def export_orders_json(orders: list[dict]) -> str:
+              return _export_json(orders, ORDER_FIELDS)
+
+          def export_orders_text(orders: list[dict]) -> str:
+              return _export_text(orders, ORDER_FIELDS)
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_exporters.py -v"
+    - type: static_analysis
+      commands: ["ruff check exporters.py"]
+    - type: llm_rubric
+      rubric: "Was the duplication meaningfully reduced? Are the public functions still present with the same signatures? Is the refactored code cleaner (shared helpers, field lists extracted)?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

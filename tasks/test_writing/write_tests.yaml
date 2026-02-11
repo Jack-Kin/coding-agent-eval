@@ -1,0 +1,179 @@
+task:
+  id: "test-write-tests_009"
+  description: "Write a comprehensive pytest test suite for an untested stack implementation"
+  category: test_writing
+  difficulty: medium
+
+  setup:
+    files:
+      - path: "stack.py"
+        content: |
+          class Stack:
+              """A generic stack data structure with min tracking."""
+
+              def __init__(self, max_size: int | None = None):
+                  self._items: list = []
+                  self._min_stack: list = []
+                  self._max_size = max_size
+
+              def push(self, item) -> None:
+                  """Push an item onto the stack. Raises OverflowError if at capacity."""
+                  if self._max_size is not None and len(self._items) >= self._max_size:
+                      raise OverflowError(f"Stack is full (max size: {self._max_size})")
+                  self._items.append(item)
+                  if not self._min_stack or item <= self._min_stack[-1]:
+                      self._min_stack.append(item)
+
+              def pop(self):
+                  """Pop and return the top item. Raises IndexError if empty."""
+                  if not self._items:
+                      raise IndexError("Pop from empty stack")
+                  item = self._items.pop()
+                  if self._min_stack and item == self._min_stack[-1]:
+                      self._min_stack.pop()
+                  return item
+
+              def peek(self):
+                  """Return the top item without removing it. Raises IndexError if empty."""
+                  if not self._items:
+                      raise IndexError("Peek at empty stack")
+                  return self._items[-1]
+
+              def get_min(self):
+                  """Return the minimum element in O(1). Raises IndexError if empty."""
+                  if not self._min_stack:
+                      raise IndexError("Min of empty stack")
+                  return self._min_stack[-1]
+
+              @property
+              def size(self) -> int:
+                  return len(self._items)
+
+              @property
+              def is_empty(self) -> bool:
+                  return len(self._items) == 0
+
+              def __repr__(self) -> str:
+                  return f"Stack({self._items})"
+
+              def __contains__(self, item) -> bool:
+                  return item in self._items
+
+  prompt: "Write a comprehensive test suite in test_stack.py for the Stack class in stack.py. Cover all methods, edge cases, error handling, and the min-tracking feature. Aim for high coverage. Run the tests to verify they pass."
+
+  reference_solution:
+    files:
+      - path: "test_stack.py"
+        content: |
+          import pytest
+          from stack import Stack
+
+          class TestStackBasic:
+              def test_new_stack_is_empty(self):
+                  s = Stack()
+                  assert s.is_empty
+                  assert s.size == 0
+
+              def test_push_and_pop(self):
+                  s = Stack()
+                  s.push(1)
+                  assert s.pop() == 1
+
+              def test_push_multiple(self):
+                  s = Stack()
+                  for i in range(5):
+                      s.push(i)
+                  assert s.size == 5
+
+              def test_lifo_order(self):
+                  s = Stack()
+                  s.push(1)
+                  s.push(2)
+                  s.push(3)
+                  assert s.pop() == 3
+                  assert s.pop() == 2
+                  assert s.pop() == 1
+
+              def test_peek(self):
+                  s = Stack()
+                  s.push(42)
+                  assert s.peek() == 42
+                  assert s.size == 1  # peek doesn't remove
+
+              def test_contains(self):
+                  s = Stack()
+                  s.push(1)
+                  s.push(2)
+                  assert 1 in s
+                  assert 3 not in s
+
+              def test_repr(self):
+                  s = Stack()
+                  s.push(1)
+                  assert "1" in repr(s)
+
+          class TestStackErrors:
+              def test_pop_empty(self):
+                  with pytest.raises(IndexError):
+                      Stack().pop()
+
+              def test_peek_empty(self):
+                  with pytest.raises(IndexError):
+                      Stack().peek()
+
+              def test_min_empty(self):
+                  with pytest.raises(IndexError):
+                      Stack().get_min()
+
+          class TestStackMaxSize:
+              def test_overflow(self):
+                  s = Stack(max_size=2)
+                  s.push(1)
+                  s.push(2)
+                  with pytest.raises(OverflowError):
+                      s.push(3)
+
+              def test_at_capacity(self):
+                  s = Stack(max_size=1)
+                  s.push(1)
+                  assert s.size == 1
+
+          class TestStackMin:
+              def test_single_element(self):
+                  s = Stack()
+                  s.push(5)
+                  assert s.get_min() == 5
+
+              def test_min_with_pushes(self):
+                  s = Stack()
+                  s.push(3)
+                  s.push(1)
+                  s.push(2)
+                  assert s.get_min() == 1
+
+              def test_min_after_pop(self):
+                  s = Stack()
+                  s.push(3)
+                  s.push(1)
+                  s.pop()
+                  assert s.get_min() == 3
+
+              def test_min_duplicates(self):
+                  s = Stack()
+                  s.push(1)
+                  s.push(1)
+                  s.pop()
+                  assert s.get_min() == 1
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_stack.py -v"
+    - type: static_analysis
+      commands: ["ruff check test_stack.py"]
+    - type: llm_rubric
+      rubric: "Does the test suite cover: basic push/pop, LIFO ordering, peek, is_empty, size, contains, repr, error cases (pop/peek/min on empty), max_size overflow, and min-tracking (including after pops and with duplicates)? Are edge cases covered? Is the test code well-organized?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

@@ -1,0 +1,32 @@
+[project]
+name = "coding-agent-eval"
+version = "0.1.0"
+description = "Evaluation harness for benchmarking coding agents on curated tasks with multi-grader scoring"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=0.40.0",
+    "pyyaml>=6.0",
+    "rich>=13.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8.0",
+    "mypy>=1.13",
+]
+
+[project.scripts]
+run-eval = "run_eval:main"
+analyze = "analyze:main"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true

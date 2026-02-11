@@ -1,0 +1,299 @@
+task:
+  id: "debug-order-book_019"
+  description: "Debug an order book that fails to match crossing limit orders correctly when prices overlap"
+  category: debugging
+  difficulty: hard
+
+  setup:
+    files:
+      - path: "order_book.py"
+        content: |
+          """Simple limit order book with price-time priority matching."""
+
+          from dataclasses import dataclass, field
+          from enum import Enum
+          from typing import Optional
+          import heapq
+
+
+          class Side(Enum):
+              BUY = "buy"
+              SELL = "sell"
+
+
+          @dataclass
+          class Order:
+              id: int
+              side: Side
+              price: float
+              quantity: int
+              filled: int = 0
+
+              @property
+              def remaining(self) -> int:
+                  return self.quantity - self.filled
+
+
+          @dataclass
+          class Fill:
+              buy_order_id: int
+              sell_order_id: int
+              price: float
+              quantity: int
+
+
+          class OrderBook:
+              def __init__(self):
+                  self._bids: list[tuple[float, int, Order]] = []  # max-heap (negate price)
+                  self._asks: list[tuple[float, int, Order]] = []  # min-heap
+                  self._next_seq = 0
+
+              def add_order(self, order: Order) -> list[Fill]:
+                  """Add an order and return any resulting fills."""
+                  fills = self._match(order)
+
+                  if order.remaining > 0:
+                      seq = self._next_seq
+                      self._next_seq += 1
+                      if order.side == Side.BUY:
+                          heapq.heappush(self._bids, (-order.price, seq, order))
+                      else:
+                          heapq.heappush(self._asks, (order.price, seq, order))
+
+                  return fills
+
+              def _match(self, incoming: Order) -> list[Fill]:
+                  fills = []
+
+                  if incoming.side == Side.BUY:
+                      book = self._asks
+                      while book and incoming.remaining > 0:
+                          best_price, _, resting = book[0]
+                          if best_price > incoming.price:
+                              break
+                          # Bug: doesn't pop the order from the heap before checking
+                          # and doesn't handle fully filled resting orders
+                          fill_qty = min(incoming.remaining, resting.remaining)
+                          incoming.filled += fill_qty
+                          resting.filled += fill_qty
+                          fills.append(Fill(incoming.id, resting.id, resting.price, fill_qty))
+                          # Bug: always pops, even if partially filled
+                          heapq.heappop(book)
+
+                  elif incoming.side == Side.SELL:
+                      book = self._bids
+                      while book and incoming.remaining > 0:
+                          neg_price, _, resting = book[0]
+                          best_price = -neg_price
+                          if best_price < incoming.price:
+                              break
+                          fill_qty = min(incoming.remaining, resting.remaining)
+                          incoming.filled += fill_qty
+                          resting.filled += fill_qty
+                          fills.append(Fill(resting.id, incoming.id, resting.price, fill_qty))
+                          heapq.heappop(book)
+
+                  return fills
+
+              @property
+              def best_bid(self) -> Optional[float]:
+                  while self._bids and self._bids[0][2].remaining == 0:
+                      heapq.heappop(self._bids)
+                  return -self._bids[0][0] if self._bids else None
+
+              @property
+              def best_ask(self) -> Optional[float]:
+                  while self._asks and self._asks[0][2].remaining == 0:
+                      heapq.heappop(self._asks)
+                  return self._asks[0][0] if self._asks else None
+      - path: "test_order_book.py"
+        content: |
+          import pytest
+          from order_book import OrderBook, Order, Side, Fill
+
+
+          def test_no_match():
+              ob = OrderBook()
+              fills = ob.add_order(Order(1, Side.BUY, 100.0, 10))
+              assert fills == []
+              assert ob.best_bid == 100.0
+
+          def test_exact_match():
+              ob = OrderBook()
+              ob.add_order(Order(1, Side.BUY, 100.0, 10))
+              fills = ob.add_order(Order(2, Side.SELL, 100.0, 10))
+              assert len(fills) == 1
+              assert fills[0].quantity == 10
+              assert fills[0].price == 100.0
+              assert ob.best_bid is None
+              assert ob.best_ask is None
+
+          def test_partial_fill_incoming():
+              ob = OrderBook()
+              ob.add_order(Order(1, Side.BUY, 100.0, 5))
+              fills = ob.add_order(Order(2, Side.SELL, 100.0, 10))
+              assert len(fills) == 1
+              assert fills[0].quantity == 5
+              assert ob.best_ask == 100.0  # Remaining 5 rests on book
+
+          def test_partial_fill_resting():
+              """Incoming fully fills but resting has leftover — resting should stay on book."""
+              ob = OrderBook()
+              ob.add_order(Order(1, Side.BUY, 100.0, 10))
+              fills = ob.add_order(Order(2, Side.SELL, 100.0, 3))
+              assert len(fills) == 1
+              assert fills[0].quantity == 3
+              assert ob.best_bid == 100.0  # Resting order should remain with qty 7
+
+          def test_multiple_price_levels():
+              ob = OrderBook()
+              ob.add_order(Order(1, Side.BUY, 101.0, 5))
+              ob.add_order(Order(2, Side.BUY, 100.0, 5))
+              fills = ob.add_order(Order(3, Side.SELL, 99.0, 8))
+              assert len(fills) == 2
+              assert fills[0].price == 101.0  # Best bid matched first
+              assert fills[0].quantity == 5
+              assert fills[1].price == 100.0
+              assert fills[1].quantity == 3
+
+          def test_price_time_priority():
+              ob = OrderBook()
+              ob.add_order(Order(1, Side.SELL, 100.0, 5))
+              ob.add_order(Order(2, Side.SELL, 100.0, 5))  # Same price, later
+              fills = ob.add_order(Order(3, Side.BUY, 100.0, 3))
+              assert fills[0].sell_order_id == 1  # First order has time priority
+
+          def test_no_cross():
+              ob = OrderBook()
+              ob.add_order(Order(1, Side.BUY, 99.0, 10))
+              fills = ob.add_order(Order(2, Side.SELL, 101.0, 10))
+              assert fills == []
+              assert ob.best_bid == 99.0
+              assert ob.best_ask == 101.0
+
+          def test_sell_matches_best_bid():
+              ob = OrderBook()
+              ob.add_order(Order(1, Side.BUY, 100.0, 10))
+              ob.add_order(Order(2, Side.BUY, 99.0, 10))
+              fills = ob.add_order(Order(3, Side.SELL, 98.0, 5))
+              assert fills[0].price == 100.0  # Matches best bid first
+
+  prompt: "The order book incorrectly removes partially filled resting orders from the book. When a resting order is only partially filled, it should remain with its remaining quantity. Find and fix the bug. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "order_book.py"
+        content: |
+          """Simple limit order book with price-time priority matching."""
+
+          from dataclasses import dataclass
+          from enum import Enum
+          from typing import Optional
+          import heapq
+
+
+          class Side(Enum):
+              BUY = "buy"
+              SELL = "sell"
+
+
+          @dataclass
+          class Order:
+              id: int
+              side: Side
+              price: float
+              quantity: int
+              filled: int = 0
+
+              @property
+              def remaining(self) -> int:
+                  return self.quantity - self.filled
+
+
+          @dataclass
+          class Fill:
+              buy_order_id: int
+              sell_order_id: int
+              price: float
+              quantity: int
+
+
+          class OrderBook:
+              def __init__(self):
+                  self._bids: list[tuple[float, int, Order]] = []
+                  self._asks: list[tuple[float, int, Order]] = []
+                  self._next_seq = 0
+
+              def add_order(self, order: Order) -> list[Fill]:
+                  fills = self._match(order)
+                  if order.remaining > 0:
+                      seq = self._next_seq
+                      self._next_seq += 1
+                      if order.side == Side.BUY:
+                          heapq.heappush(self._bids, (-order.price, seq, order))
+                      else:
+                          heapq.heappush(self._asks, (order.price, seq, order))
+                  return fills
+
+              def _match(self, incoming: Order) -> list[Fill]:
+                  fills = []
+
+                  if incoming.side == Side.BUY:
+                      book = self._asks
+                      while book and incoming.remaining > 0:
+                          best_price, seq, resting = book[0]
+                          if resting.remaining == 0:
+                              heapq.heappop(book)
+                              continue
+                          if best_price > incoming.price:
+                              break
+                          fill_qty = min(incoming.remaining, resting.remaining)
+                          incoming.filled += fill_qty
+                          resting.filled += fill_qty
+                          fills.append(Fill(incoming.id, resting.id, resting.price, fill_qty))
+                          if resting.remaining == 0:
+                              heapq.heappop(book)
+
+                  elif incoming.side == Side.SELL:
+                      book = self._bids
+                      while book and incoming.remaining > 0:
+                          neg_price, seq, resting = book[0]
+                          if resting.remaining == 0:
+                              heapq.heappop(book)
+                              continue
+                          best_price = -neg_price
+                          if best_price < incoming.price:
+                              break
+                          fill_qty = min(incoming.remaining, resting.remaining)
+                          incoming.filled += fill_qty
+                          resting.filled += fill_qty
+                          fills.append(Fill(resting.id, incoming.id, resting.price, fill_qty))
+                          if resting.remaining == 0:
+                              heapq.heappop(book)
+
+                  return fills
+
+              @property
+              def best_bid(self) -> Optional[float]:
+                  while self._bids and self._bids[0][2].remaining == 0:
+                      heapq.heappop(self._bids)
+                  return -self._bids[0][0] if self._bids else None
+
+              @property
+              def best_ask(self) -> Optional[float]:
+                  while self._asks and self._asks[0][2].remaining == 0:
+                      heapq.heappop(self._asks)
+                  return self._asks[0][0] if self._asks else None
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_order_book.py -v"
+    - type: static_analysis
+      commands: ["ruff check order_book.py"]
+    - type: llm_rubric
+      rubric: "Did the agent identify that partially filled orders were being unconditionally popped? Is the fix correct — only pop when fully filled? Does the matching logic still handle all edge cases (multiple price levels, time priority)?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

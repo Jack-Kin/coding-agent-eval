@@ -1,0 +1,202 @@
+task:
+  id: "test-property-tests_022"
+  description: "Write tests for a JSON-like serialization codec verifying round-trip correctness"
+  category: test_writing
+  difficulty: medium
+
+  setup:
+    files:
+      - path: "codec.py"
+        content: |
+          """Simple key-value codec: encode dicts to a compact string format and decode back.
+
+          Format: key1:type:value;key2:type:value;...
+          Types: s=string, i=int, f=float, b=bool, n=null
+          Strings with special chars (: ; \\) are backslash-escaped.
+          """
+
+
+          def _escape(s: str) -> str:
+              return s.replace("\\", "\\\\").replace(":", "\\:").replace(";", "\\;")
+
+
+          def _unescape(s: str) -> str:
+              result = []
+              i = 0
+              while i < len(s):
+                  if s[i] == "\\" and i + 1 < len(s):
+                      result.append(s[i + 1])
+                      i += 2
+                  else:
+                      result.append(s[i])
+                      i += 1
+              return "".join(result)
+
+
+          def encode(data: dict) -> str:
+              """Encode a flat dict to compact string format."""
+              parts = []
+              for key, value in data.items():
+                  ekey = _escape(str(key))
+                  if value is None:
+                      parts.append(f"{ekey}:n:")
+                  elif isinstance(value, bool):
+                      parts.append(f"{ekey}:b:{'1' if value else '0'}")
+                  elif isinstance(value, int):
+                      parts.append(f"{ekey}:i:{value}")
+                  elif isinstance(value, float):
+                      parts.append(f"{ekey}:f:{value}")
+                  elif isinstance(value, str):
+                      parts.append(f"{ekey}:s:{_escape(value)}")
+                  else:
+                      raise TypeError(f"Unsupported type: {type(value)}")
+              return ";".join(parts)
+
+
+          def decode(encoded: str) -> dict:
+              """Decode a compact string back to a dict."""
+              if not encoded:
+                  return {}
+
+              result = {}
+              # Split on unescaped semicolons
+              parts = _split_unescaped(encoded, ";")
+              for part in parts:
+                  if not part:
+                      continue
+                  # Split on first two unescaped colons
+                  segments = _split_unescaped(part, ":", maxsplit=2)
+                  if len(segments) != 3:
+                      continue
+                  key = _unescape(segments[0])
+                  typ = segments[1]
+                  raw_val = segments[2]
+
+                  if typ == "n":
+                      result[key] = None
+                  elif typ == "b":
+                      result[key] = raw_val == "1"
+                  elif typ == "i":
+                      result[key] = int(raw_val)
+                  elif typ == "f":
+                      result[key] = float(raw_val)
+                  elif typ == "s":
+                      result[key] = _unescape(raw_val)
+                  else:
+                      raise ValueError(f"Unknown type: {typ}")
+
+              return result
+
+
+          def _split_unescaped(s: str, delimiter: str, maxsplit: int = -1) -> list[str]:
+              """Split string on unescaped delimiter."""
+              parts = []
+              current = []
+              i = 0
+              splits = 0
+              while i < len(s):
+                  if s[i] == "\\" and i + 1 < len(s):
+                      current.append(s[i])
+                      current.append(s[i + 1])
+                      i += 2
+                  elif s[i] == delimiter and (maxsplit == -1 or splits < maxsplit):
+                      parts.append("".join(current))
+                      current = []
+                      splits += 1
+                      i += 1
+                  else:
+                      current.append(s[i])
+                      i += 1
+              parts.append("".join(current))
+              return parts
+      - path: "test_codec.py"
+        content: |
+          # Write your tests here
+          pass
+
+  prompt: "Write comprehensive tests for the encode/decode functions in codec.py in the test_codec.py file. Test round-trip correctness (encode then decode gives back the original), all supported types, edge cases (empty dict, special characters in keys/values, None values), and error cases. Run the tests to verify they pass."
+
+  reference_solution:
+    files:
+      - path: "test_codec.py"
+        content: |
+          import pytest
+          from codec import encode, decode
+
+
+          class TestRoundTrip:
+              def test_empty(self):
+                  assert decode(encode({})) == {}
+
+              def test_strings(self):
+                  d = {"name": "Alice", "city": "New York"}
+                  assert decode(encode(d)) == d
+
+              def test_ints(self):
+                  d = {"a": 1, "b": -42, "c": 0}
+                  assert decode(encode(d)) == d
+
+              def test_floats(self):
+                  d = {"pi": 3.14, "neg": -2.5}
+                  assert decode(encode(d)) == d
+
+              def test_bools(self):
+                  d = {"yes": True, "no": False}
+                  assert decode(encode(d)) == d
+
+              def test_none(self):
+                  d = {"x": None}
+                  assert decode(encode(d)) == d
+
+              def test_mixed(self):
+                  d = {"name": "Bob", "age": 30, "score": 9.5, "active": True, "notes": None}
+                  assert decode(encode(d)) == d
+
+              def test_special_chars_in_value(self):
+                  d = {"msg": "hello:world;foo\\bar"}
+                  assert decode(encode(d)) == d
+
+              def test_special_chars_in_key(self):
+                  d = {"key:with;special\\chars": "value"}
+                  assert decode(encode(d)) == d
+
+          class TestEncode:
+              def test_empty_dict(self):
+                  assert encode({}) == ""
+
+              def test_string_type(self):
+                  result = encode({"x": "hello"})
+                  assert ":s:" in result
+
+              def test_int_type(self):
+                  result = encode({"x": 42})
+                  assert ":i:" in result
+
+              def test_bool_before_int(self):
+                  result = encode({"x": True})
+                  assert ":b:" in result
+
+              def test_unsupported_type(self):
+                  with pytest.raises(TypeError):
+                      encode({"x": [1, 2, 3]})
+
+          class TestDecode:
+              def test_empty_string(self):
+                  assert decode("") == {}
+
+              def test_single_field(self):
+                  result = decode("name:s:Alice")
+                  assert result == {"name": "Alice"}
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_codec.py -v"
+    - type: static_analysis
+      commands: ["ruff check test_codec.py"]
+    - type: llm_rubric
+      rubric: "Do the tests cover: round-trip correctness for all types, empty inputs, special characters in keys and values, type encoding verification, error cases? Are tests well-organized and comprehensive?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

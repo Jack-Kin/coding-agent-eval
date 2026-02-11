@@ -1,0 +1,148 @@
+task:
+  id: "impl-rate-limiter_016"
+  description: "Implement a token bucket rate limiter class with configurable rate and burst"
+  category: feature_impl
+  difficulty: medium
+
+  setup:
+    files:
+      - path: "rate_limiter.py"
+        content: |
+          # Implement a TokenBucketRateLimiter here
+          pass
+      - path: "test_rate_limiter.py"
+        content: |
+          import time
+          import pytest
+          from rate_limiter import TokenBucketRateLimiter
+
+
+          def test_initial_burst():
+              """Should allow burst_size requests immediately."""
+              rl = TokenBucketRateLimiter(rate=10.0, burst_size=5)
+              for _ in range(5):
+                  assert rl.acquire() is True
+
+          def test_burst_exceeded():
+              """Should reject after burst is exhausted."""
+              rl = TokenBucketRateLimiter(rate=10.0, burst_size=3)
+              for _ in range(3):
+                  rl.acquire()
+              assert rl.acquire() is False
+
+          def test_refill():
+              """Tokens should refill over time."""
+              rl = TokenBucketRateLimiter(rate=100.0, burst_size=1)
+              assert rl.acquire() is True
+              assert rl.acquire() is False
+              time.sleep(0.05)  # 100/s = 5 tokens in 0.05s
+              assert rl.acquire() is True
+
+          def test_rate_property():
+              rl = TokenBucketRateLimiter(rate=50.0, burst_size=10)
+              assert rl.rate == 50.0
+              assert rl.burst_size == 10
+
+          def test_available_tokens():
+              rl = TokenBucketRateLimiter(rate=10.0, burst_size=5)
+              assert rl.available_tokens == 5
+              rl.acquire()
+              assert rl.available_tokens == 4
+
+          def test_tokens_dont_exceed_burst():
+              """Available tokens should never exceed burst_size."""
+              rl = TokenBucketRateLimiter(rate=1000.0, burst_size=3)
+              time.sleep(0.1)  # Would generate 100 tokens, but capped at 3
+              assert rl.available_tokens <= 3
+
+          def test_acquire_n():
+              """Should support acquiring multiple tokens at once."""
+              rl = TokenBucketRateLimiter(rate=10.0, burst_size=10)
+              assert rl.acquire(5) is True
+              assert rl.available_tokens == 5
+              assert rl.acquire(6) is False  # Not enough tokens
+
+          def test_zero_cost():
+              rl = TokenBucketRateLimiter(rate=10.0, burst_size=0)
+              assert rl.acquire() is False
+
+          def test_wait_for_token():
+              """acquire with wait=True should block until token is available."""
+              rl = TokenBucketRateLimiter(rate=100.0, burst_size=1)
+              rl.acquire()  # Use the one token
+              start = time.monotonic()
+              assert rl.acquire(wait=True) is True
+              elapsed = time.monotonic() - start
+              assert elapsed < 0.1  # Should get a token quickly at 100/s
+
+  prompt: "Implement a TokenBucketRateLimiter class in rate_limiter.py. It should support: configurable rate (tokens/sec) and burst_size, acquire(n=1, wait=False) method, available_tokens property, and token refill based on elapsed time. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "rate_limiter.py"
+        content: |
+          import time
+          import threading
+
+
+          class TokenBucketRateLimiter:
+              """Token bucket rate limiter with configurable rate and burst."""
+
+              def __init__(self, rate: float, burst_size: int):
+                  self._rate = rate
+                  self._burst_size = burst_size
+                  self._tokens = float(burst_size)
+                  self._last_refill = time.monotonic()
+                  self._lock = threading.Lock()
+
+              @property
+              def rate(self) -> float:
+                  return self._rate
+
+              @property
+              def burst_size(self) -> int:
+                  return self._burst_size
+
+              @property
+              def available_tokens(self) -> int:
+                  self._refill()
+                  return int(self._tokens)
+
+              def _refill(self) -> None:
+                  now = time.monotonic()
+                  elapsed = now - self._last_refill
+                  self._tokens = min(self._burst_size, self._tokens + elapsed * self._rate)
+                  self._last_refill = now
+
+              def acquire(self, n: int = 1, wait: bool = False) -> bool:
+                  with self._lock:
+                      self._refill()
+                      if self._tokens >= n:
+                          self._tokens -= n
+                          return True
+                      if not wait:
+                          return False
+
+                  # Wait mode: sleep until enough tokens are available
+                  while True:
+                      needed = n - self._tokens
+                      sleep_time = needed / self._rate
+                      time.sleep(sleep_time)
+                      with self._lock:
+                          self._refill()
+                          if self._tokens >= n:
+                              self._tokens -= n
+                              return True
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_rate_limiter.py -v"
+    - type: static_analysis
+      commands: ["ruff check rate_limiter.py"]
+    - type: llm_rubric
+      rubric: "Is the token bucket algorithm correctly implemented? Does it: refill based on elapsed time, cap at burst_size, support multi-token acquire, and support blocking wait? Is the implementation thread-safe?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

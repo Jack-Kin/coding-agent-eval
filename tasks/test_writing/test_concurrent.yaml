@@ -1,0 +1,215 @@
+task:
+  id: "test-concurrent_023"
+  description: "Write tests for a thread-safe bounded queue including concurrency edge cases"
+  category: test_writing
+  difficulty: hard
+
+  setup:
+    files:
+      - path: "bounded_queue.py"
+        content: |
+          """Thread-safe bounded queue with blocking put/get and timeout support."""
+
+          import threading
+          import time
+          from typing import TypeVar
+
+          T = TypeVar("T")
+
+
+          class BoundedQueue:
+              """FIFO queue with a maximum capacity. Blocks on full/empty."""
+
+              def __init__(self, capacity: int):
+                  if capacity <= 0:
+                      raise ValueError("Capacity must be positive")
+                  self._capacity = capacity
+                  self._items: list = []
+                  self._lock = threading.Lock()
+                  self._not_full = threading.Condition(self._lock)
+                  self._not_empty = threading.Condition(self._lock)
+                  self._closed = False
+
+              @property
+              def capacity(self) -> int:
+                  return self._capacity
+
+              @property
+              def size(self) -> int:
+                  with self._lock:
+                      return len(self._items)
+
+              @property
+              def is_empty(self) -> bool:
+                  with self._lock:
+                      return len(self._items) == 0
+
+              @property
+              def is_full(self) -> bool:
+                  with self._lock:
+                      return len(self._items) >= self._capacity
+
+              def put(self, item, timeout: float | None = None) -> bool:
+                  """Put an item into the queue. Blocks if full.
+
+                  Returns True if successful, False if timed out or closed.
+                  """
+                  with self._not_full:
+                      if self._closed:
+                          return False
+
+                      if timeout is not None:
+                          deadline = time.monotonic() + timeout
+                          while len(self._items) >= self._capacity and not self._closed:
+                              remaining = deadline - time.monotonic()
+                              if remaining <= 0:
+                                  return False
+                              self._not_full.wait(timeout=remaining)
+                      else:
+                          while len(self._items) >= self._capacity and not self._closed:
+                              self._not_full.wait()
+
+                      if self._closed:
+                          return False
+
+                      self._items.append(item)
+                      self._not_empty.notify()
+                      return True
+
+              def get(self, timeout: float | None = None):
+                  """Get an item from the queue. Blocks if empty.
+
+                  Returns the item, or raises TimeoutError if timed out.
+                  Raises RuntimeError if queue is closed and empty.
+                  """
+                  with self._not_empty:
+                      if timeout is not None:
+                          deadline = time.monotonic() + timeout
+                          while len(self._items) == 0:
+                              if self._closed:
+                                  raise RuntimeError("Queue is closed")
+                              remaining = deadline - time.monotonic()
+                              if remaining <= 0:
+                                  raise TimeoutError("Get timed out")
+                              self._not_empty.wait(timeout=remaining)
+                      else:
+                          while len(self._items) == 0:
+                              if self._closed:
+                                  raise RuntimeError("Queue is closed")
+                              self._not_empty.wait()
+
+                      item = self._items.pop(0)
+                      self._not_full.notify()
+                      return item
+
+              def close(self) -> None:
+                  """Close the queue, waking up all waiting threads."""
+                  with self._lock:
+                      self._closed = True
+                      self._not_full.notify_all()
+                      self._not_empty.notify_all()
+
+  prompt: "Write comprehensive tests for BoundedQueue in a test_bounded_queue.py file. Test basic FIFO behavior, capacity enforcement, blocking put/get, timeouts, close behavior, and concurrent producer/consumer scenarios. Run the tests to verify they pass."
+
+  reference_solution:
+    files:
+      - path: "test_bounded_queue.py"
+        content: |
+          import threading
+          import time
+          import pytest
+          from bounded_queue import BoundedQueue
+
+
+          class TestBasic:
+              def test_put_get(self):
+                  q = BoundedQueue(10)
+                  q.put("a")
+                  assert q.get() == "a"
+
+              def test_fifo(self):
+                  q = BoundedQueue(10)
+                  q.put(1)
+                  q.put(2)
+                  q.put(3)
+                  assert q.get() == 1
+                  assert q.get() == 2
+                  assert q.get() == 3
+
+              def test_size(self):
+                  q = BoundedQueue(10)
+                  assert q.size == 0
+                  q.put("x")
+                  assert q.size == 1
+
+              def test_capacity(self):
+                  q = BoundedQueue(3)
+                  assert q.capacity == 3
+
+              def test_is_empty(self):
+                  q = BoundedQueue(5)
+                  assert q.is_empty
+                  q.put(1)
+                  assert not q.is_empty
+
+              def test_invalid_capacity(self):
+                  with pytest.raises(ValueError):
+                      BoundedQueue(0)
+
+          class TestBlocking:
+              def test_put_timeout(self):
+                  q = BoundedQueue(1)
+                  q.put("a")
+                  assert q.put("b", timeout=0.05) is False
+
+              def test_get_timeout(self):
+                  q = BoundedQueue(1)
+                  with pytest.raises(TimeoutError):
+                      q.get(timeout=0.05)
+
+          class TestClose:
+              def test_put_after_close(self):
+                  q = BoundedQueue(5)
+                  q.close()
+                  assert q.put("x") is False
+
+              def test_get_after_close_empty(self):
+                  q = BoundedQueue(5)
+                  q.close()
+                  with pytest.raises(RuntimeError):
+                      q.get()
+
+          class TestConcurrency:
+              def test_producer_consumer(self):
+                  q = BoundedQueue(5)
+                  results = []
+
+                  def producer():
+                      for i in range(20):
+                          q.put(i)
+
+                  def consumer():
+                      for _ in range(20):
+                          results.append(q.get())
+
+                  t1 = threading.Thread(target=producer)
+                  t2 = threading.Thread(target=consumer)
+                  t1.start()
+                  t2.start()
+                  t1.join()
+                  t2.join()
+
+                  assert sorted(results) == list(range(20))
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_bounded_queue.py -v"
+    - type: static_analysis
+      commands: ["ruff check test_bounded_queue.py"]
+    - type: llm_rubric
+      rubric: "Does the test suite cover: basic FIFO, capacity/size/is_empty, blocking with timeout, close behavior (put after close, get after close), and concurrent producer/consumer? Are edge cases and error conditions tested?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

@@ -1,0 +1,213 @@
+task:
+  id: "debug-event-system_010"
+  description: "Debug an event system where listeners are never cleaned up, causing a memory-leak pattern and incorrect behavior"
+  category: debugging
+  difficulty: hard
+
+  setup:
+    files:
+      - path: "events.py"
+        content: |
+          from collections import defaultdict
+          from typing import Callable
+
+
+          class EventEmitter:
+              """Simple event emitter supporting on/off/emit."""
+
+              def __init__(self):
+                  self._listeners: dict[str, list[Callable]] = defaultdict(list)
+
+              def on(self, event: str, callback: Callable) -> None:
+                  """Register a listener for an event."""
+                  self._listeners[event].append(callback)
+
+              def off(self, event: str, callback: Callable) -> None:
+                  """Remove a listener for an event."""
+                  if event in self._listeners:
+                      # Bug: This uses identity comparison on the wrong list.
+                      # It creates a new filtered list but doesn't assign it back.
+                      [cb for cb in self._listeners[event] if cb is not callback]
+
+              def emit(self, event: str, *args, **kwargs) -> int:
+                  """Emit an event, calling all registered listeners.
+
+                  Returns the number of listeners called.
+                  """
+                  count = 0
+                  for cb in self._listeners.get(event, []):
+                      cb(*args, **kwargs)
+                      count += 1
+                  return count
+
+              def once(self, event: str, callback: Callable) -> None:
+                  """Register a listener that fires only once."""
+                  def wrapper(*args, **kwargs):
+                      callback(*args, **kwargs)
+                      self.off(event, wrapper)
+                  self.on(event, wrapper)
+
+              def listener_count(self, event: str) -> int:
+                  """Return the number of registered listeners for an event."""
+                  return len(self._listeners.get(event, []))
+
+              def clear(self, event: str | None = None) -> None:
+                  """Remove all listeners for an event, or all events if None."""
+                  if event:
+                      self._listeners.pop(event, None)
+                  else:
+                      self._listeners.clear()
+      - path: "test_events.py"
+        content: |
+          import pytest
+          from events import EventEmitter
+
+
+          def test_basic_on_emit():
+              em = EventEmitter()
+              results = []
+              em.on("data", lambda x: results.append(x))
+              em.emit("data", 42)
+              assert results == [42]
+
+          def test_multiple_listeners():
+              em = EventEmitter()
+              results = []
+              em.on("data", lambda x: results.append(f"a:{x}"))
+              em.on("data", lambda x: results.append(f"b:{x}"))
+              em.emit("data", 1)
+              assert results == ["a:1", "b:1"]
+
+          def test_off_removes_listener():
+              em = EventEmitter()
+              results = []
+              def handler(x):
+                  results.append(x)
+              em.on("data", handler)
+              em.off("data", handler)
+              em.emit("data", 42)
+              assert results == []  # handler was removed, nothing should fire
+
+          def test_off_listener_count():
+              em = EventEmitter()
+              def handler(x): pass
+              em.on("data", handler)
+              assert em.listener_count("data") == 1
+              em.off("data", handler)
+              assert em.listener_count("data") == 0
+
+          def test_once_fires_once():
+              em = EventEmitter()
+              results = []
+              em.once("data", lambda x: results.append(x))
+              em.emit("data", 1)
+              em.emit("data", 2)
+              assert results == [1]  # Should only fire once
+
+          def test_once_listener_count():
+              em = EventEmitter()
+              em.once("data", lambda x: x)
+              assert em.listener_count("data") == 1
+              em.emit("data", 1)
+              assert em.listener_count("data") == 0
+
+          def test_emit_returns_count():
+              em = EventEmitter()
+              em.on("data", lambda: None)
+              em.on("data", lambda: None)
+              assert em.emit("data") == 2
+
+          def test_emit_no_listeners():
+              em = EventEmitter()
+              assert em.emit("nonexistent") == 0
+
+          def test_clear_event():
+              em = EventEmitter()
+              em.on("a", lambda: None)
+              em.on("b", lambda: None)
+              em.clear("a")
+              assert em.listener_count("a") == 0
+              assert em.listener_count("b") == 1
+
+          def test_clear_all():
+              em = EventEmitter()
+              em.on("a", lambda: None)
+              em.on("b", lambda: None)
+              em.clear()
+              assert em.listener_count("a") == 0
+              assert em.listener_count("b") == 0
+
+          def test_off_nonexistent():
+              em = EventEmitter()
+              em.off("nope", lambda: None)  # Should not raise
+
+          def test_many_listeners_cleanup():
+              """Verify that off actually reduces listener count (memory leak test)."""
+              em = EventEmitter()
+              handlers = [lambda x, i=i: x + i for i in range(100)]
+              for h in handlers:
+                  em.on("data", h)
+              assert em.listener_count("data") == 100
+              for h in handlers:
+                  em.off("data", h)
+              assert em.listener_count("data") == 0
+
+  prompt: "Some tests are failing. There's a bug in events.py — find and fix it. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "events.py"
+        content: |
+          from collections import defaultdict
+          from typing import Callable
+
+
+          class EventEmitter:
+              """Simple event emitter supporting on/off/emit."""
+
+              def __init__(self):
+                  self._listeners: dict[str, list[Callable]] = defaultdict(list)
+
+              def on(self, event: str, callback: Callable) -> None:
+                  self._listeners[event].append(callback)
+
+              def off(self, event: str, callback: Callable) -> None:
+                  if event in self._listeners:
+                      self._listeners[event] = [
+                          cb for cb in self._listeners[event] if cb is not callback
+                      ]
+
+              def emit(self, event: str, *args, **kwargs) -> int:
+                  count = 0
+                  for cb in list(self._listeners.get(event, [])):
+                      cb(*args, **kwargs)
+                      count += 1
+                  return count
+
+              def once(self, event: str, callback: Callable) -> None:
+                  def wrapper(*args, **kwargs):
+                      callback(*args, **kwargs)
+                      self.off(event, wrapper)
+                  self.on(event, wrapper)
+
+              def listener_count(self, event: str) -> int:
+                  return len(self._listeners.get(event, []))
+
+              def clear(self, event: str | None = None) -> None:
+                  if event:
+                      self._listeners.pop(event, None)
+                  else:
+                      self._listeners.clear()
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_events.py -v"
+    - type: static_analysis
+      commands: ["ruff check events.py"]
+    - type: llm_rubric
+      rubric: "Did the agent identify the root cause: off() builds a filtered list but never assigns it back? Did they also fix the emit() to iterate over a copy (for safe mutation during once())? Was the diagnosis process logical?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

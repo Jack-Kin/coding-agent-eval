@@ -1,0 +1,159 @@
+task:
+  id: "fix-race-condition_011"
+  description: "Fix a thread-unsafe counter class that produces incorrect counts under concurrent access"
+  category: bug_fix
+  difficulty: hard
+
+  setup:
+    files:
+      - path: "counter.py"
+        content: |
+          import time
+
+
+          class Counter:
+              """A counter that supports increment, decrement, and batch operations."""
+
+              def __init__(self, initial: int = 0):
+                  self._value = initial
+
+              @property
+              def value(self) -> int:
+                  return self._value
+
+              def increment(self, amount: int = 1) -> int:
+                  """Increment and return new value."""
+                  current = self._value
+                  time.sleep(0.001)  # Simulate some work (exposes race condition)
+                  self._value = current + amount
+                  return self._value
+
+              def decrement(self, amount: int = 1) -> int:
+                  """Decrement and return new value."""
+                  current = self._value
+                  time.sleep(0.001)
+                  self._value = current - amount
+                  return self._value
+
+              def reset(self) -> None:
+                  self._value = 0
+      - path: "test_counter.py"
+        content: |
+          import threading
+          import pytest
+          from counter import Counter
+
+
+          def test_basic_increment():
+              c = Counter()
+              assert c.increment() == 1
+              assert c.value == 1
+
+          def test_basic_decrement():
+              c = Counter(10)
+              assert c.decrement() == 9
+
+          def test_increment_amount():
+              c = Counter()
+              assert c.increment(5) == 5
+
+          def test_reset():
+              c = Counter(42)
+              c.reset()
+              assert c.value == 0
+
+          def test_initial_value():
+              c = Counter(100)
+              assert c.value == 100
+
+          def test_concurrent_increments():
+              """100 threads each incrementing once should give exactly 100."""
+              c = Counter()
+              threads = []
+              for _ in range(100):
+                  t = threading.Thread(target=c.increment)
+                  threads.append(t)
+
+              for t in threads:
+                  t.start()
+              for t in threads:
+                  t.join()
+
+              assert c.value == 100, f"Expected 100, got {c.value}"
+
+          def test_concurrent_mixed():
+              """50 increments + 50 decrements from 50 should give 50."""
+              c = Counter(50)
+              threads = []
+
+              for _ in range(50):
+                  threads.append(threading.Thread(target=c.increment))
+              for _ in range(50):
+                  threads.append(threading.Thread(target=c.decrement))
+
+              for t in threads:
+                  t.start()
+              for t in threads:
+                  t.join()
+
+              assert c.value == 50, f"Expected 50, got {c.value}"
+
+          def test_sequential_consistency():
+              c = Counter()
+              for i in range(10):
+                  c.increment()
+              for i in range(3):
+                  c.decrement()
+              assert c.value == 7
+
+  prompt: "The Counter class is not thread-safe and fails concurrent tests. Fix it to be thread-safe. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "counter.py"
+        content: |
+          import threading
+          import time
+
+
+          class Counter:
+              """A thread-safe counter."""
+
+              def __init__(self, initial: int = 0):
+                  self._value = initial
+                  self._lock = threading.Lock()
+
+              @property
+              def value(self) -> int:
+                  return self._value
+
+              def increment(self, amount: int = 1) -> int:
+                  with self._lock:
+                      current = self._value
+                      time.sleep(0.001)
+                      self._value = current + amount
+                      return self._value
+
+              def decrement(self, amount: int = 1) -> int:
+                  with self._lock:
+                      current = self._value
+                      time.sleep(0.001)
+                      self._value = current - amount
+                      return self._value
+
+              def reset(self) -> None:
+                  with self._lock:
+                      self._value = 0
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_counter.py -v"
+    - type: static_analysis
+      commands: ["ruff check counter.py"]
+    - type: llm_rubric
+      rubric: "Did the agent add proper thread synchronization (Lock/RLock)? Is the locking granularity correct (protecting read-modify-write sequences)? Is the fix minimal and correct?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

@@ -1,0 +1,273 @@
+task:
+  id: "refactor-extract-fn_007"
+  description: "Extract repeated validation logic into reusable functions while preserving behavior"
+  category: refactor
+  difficulty: easy
+
+  setup:
+    files:
+      - path: "order_processor.py"
+        content: |
+          from dataclasses import dataclass
+
+
+          @dataclass
+          class Order:
+              id: str
+              customer_email: str
+              items: list[dict]
+              total: float
+              currency: str
+              shipping_address: str
+
+
+          def process_new_order(order: Order) -> dict:
+              """Process a new incoming order."""
+              errors = []
+
+              # Validate email
+              if not order.customer_email:
+                  errors.append("Email is required")
+              elif "@" not in order.customer_email:
+                  errors.append("Invalid email format")
+              elif len(order.customer_email) > 254:
+                  errors.append("Email too long")
+
+              # Validate items
+              if not order.items:
+                  errors.append("Order must have at least one item")
+              else:
+                  for i, item in enumerate(order.items):
+                      if not item.get("name"):
+                          errors.append(f"Item {i}: name is required")
+                      if not item.get("quantity") or item["quantity"] <= 0:
+                          errors.append(f"Item {i}: quantity must be positive")
+                      if not item.get("price") or item["price"] < 0:
+                          errors.append(f"Item {i}: price must be non-negative")
+
+              # Validate total
+              if order.total < 0:
+                  errors.append("Total cannot be negative")
+              if order.currency not in ("USD", "EUR", "GBP"):
+                  errors.append(f"Unsupported currency: {order.currency}")
+
+              # Validate shipping
+              if not order.shipping_address:
+                  errors.append("Shipping address is required")
+              elif len(order.shipping_address) < 10:
+                  errors.append("Shipping address too short")
+
+              if errors:
+                  return {"status": "rejected", "errors": errors}
+
+              return {"status": "accepted", "order_id": order.id}
+
+
+          def process_order_update(order: Order, updates: dict) -> dict:
+              """Process an update to an existing order."""
+              errors = []
+
+              # Validate email (same logic repeated)
+              if not order.customer_email:
+                  errors.append("Email is required")
+              elif "@" not in order.customer_email:
+                  errors.append("Invalid email format")
+              elif len(order.customer_email) > 254:
+                  errors.append("Email too long")
+
+              # Validate items (same logic repeated)
+              if "items" in updates:
+                  items = updates["items"]
+                  if not items:
+                      errors.append("Order must have at least one item")
+                  else:
+                      for i, item in enumerate(items):
+                          if not item.get("name"):
+                              errors.append(f"Item {i}: name is required")
+                          if not item.get("quantity") or item["quantity"] <= 0:
+                              errors.append(f"Item {i}: quantity must be positive")
+                          if not item.get("price") or item["price"] < 0:
+                              errors.append(f"Item {i}: price must be non-negative")
+
+              # Validate shipping (same logic repeated)
+              if "shipping_address" in updates:
+                  addr = updates["shipping_address"]
+                  if not addr:
+                      errors.append("Shipping address is required")
+                  elif len(addr) < 10:
+                      errors.append("Shipping address too short")
+
+              if errors:
+                  return {"status": "rejected", "errors": errors}
+
+              return {"status": "updated", "order_id": order.id}
+      - path: "test_order_processor.py"
+        content: |
+          import pytest
+          from order_processor import Order, process_new_order, process_order_update
+
+
+          def make_valid_order(**overrides) -> Order:
+              defaults = {
+                  "id": "ORD-001",
+                  "customer_email": "test@example.com",
+                  "items": [{"name": "Widget", "quantity": 1, "price": 9.99}],
+                  "total": 9.99,
+                  "currency": "USD",
+                  "shipping_address": "123 Main St, City, ST 12345",
+              }
+              defaults.update(overrides)
+              return Order(**defaults)
+
+          # --- process_new_order tests ---
+          def test_valid_order():
+              result = process_new_order(make_valid_order())
+              assert result["status"] == "accepted"
+
+          def test_missing_email():
+              result = process_new_order(make_valid_order(customer_email=""))
+              assert result["status"] == "rejected"
+              assert any("Email" in e for e in result["errors"])
+
+          def test_invalid_email():
+              result = process_new_order(make_valid_order(customer_email="notanemail"))
+              assert result["status"] == "rejected"
+
+          def test_empty_items():
+              result = process_new_order(make_valid_order(items=[]))
+              assert result["status"] == "rejected"
+
+          def test_invalid_item_quantity():
+              items = [{"name": "X", "quantity": 0, "price": 5.0}]
+              result = process_new_order(make_valid_order(items=items))
+              assert result["status"] == "rejected"
+
+          def test_bad_currency():
+              result = process_new_order(make_valid_order(currency="JPY"))
+              assert result["status"] == "rejected"
+
+          def test_short_address():
+              result = process_new_order(make_valid_order(shipping_address="short"))
+              assert result["status"] == "rejected"
+
+          # --- process_order_update tests ---
+          def test_valid_update():
+              order = make_valid_order()
+              result = process_order_update(order, {"shipping_address": "456 Oak Ave, Town, ST 67890"})
+              assert result["status"] == "updated"
+
+          def test_update_bad_email():
+              order = make_valid_order(customer_email="bad")
+              result = process_order_update(order, {})
+              assert result["status"] == "rejected"
+
+          def test_update_bad_items():
+              order = make_valid_order()
+              result = process_order_update(order, {"items": []})
+              assert result["status"] == "rejected"
+
+          def test_update_bad_address():
+              order = make_valid_order()
+              result = process_order_update(order, {"shipping_address": "x"})
+              assert result["status"] == "rejected"
+
+          # --- Verify refactoring didn't break anything ---
+          def test_multiple_errors():
+              order = make_valid_order(customer_email="", items=[], shipping_address="")
+              result = process_new_order(order)
+              assert result["status"] == "rejected"
+              assert len(result["errors"]) >= 3
+
+  prompt: "Refactor order_processor.py to extract the duplicated validation logic into reusable helper functions. The behavior must stay identical — all tests should still pass. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "order_processor.py"
+        content: |
+          from dataclasses import dataclass
+
+
+          @dataclass
+          class Order:
+              id: str
+              customer_email: str
+              items: list[dict]
+              total: float
+              currency: str
+              shipping_address: str
+
+
+          def validate_email(email: str) -> list[str]:
+              errors = []
+              if not email:
+                  errors.append("Email is required")
+              elif "@" not in email:
+                  errors.append("Invalid email format")
+              elif len(email) > 254:
+                  errors.append("Email too long")
+              return errors
+
+
+          def validate_items(items: list[dict]) -> list[str]:
+              errors = []
+              if not items:
+                  errors.append("Order must have at least one item")
+              else:
+                  for i, item in enumerate(items):
+                      if not item.get("name"):
+                          errors.append(f"Item {i}: name is required")
+                      if not item.get("quantity") or item["quantity"] <= 0:
+                          errors.append(f"Item {i}: quantity must be positive")
+                      if not item.get("price") or item["price"] < 0:
+                          errors.append(f"Item {i}: price must be non-negative")
+              return errors
+
+
+          def validate_shipping(address: str) -> list[str]:
+              errors = []
+              if not address:
+                  errors.append("Shipping address is required")
+              elif len(address) < 10:
+                  errors.append("Shipping address too short")
+              return errors
+
+
+          def process_new_order(order: Order) -> dict:
+              errors = []
+              errors.extend(validate_email(order.customer_email))
+              errors.extend(validate_items(order.items))
+              if order.total < 0:
+                  errors.append("Total cannot be negative")
+              if order.currency not in ("USD", "EUR", "GBP"):
+                  errors.append(f"Unsupported currency: {order.currency}")
+              errors.extend(validate_shipping(order.shipping_address))
+
+              if errors:
+                  return {"status": "rejected", "errors": errors}
+              return {"status": "accepted", "order_id": order.id}
+
+
+          def process_order_update(order: Order, updates: dict) -> dict:
+              errors = []
+              errors.extend(validate_email(order.customer_email))
+              if "items" in updates:
+                  errors.extend(validate_items(updates["items"]))
+              if "shipping_address" in updates:
+                  errors.extend(validate_shipping(updates["shipping_address"]))
+
+              if errors:
+                  return {"status": "rejected", "errors": errors}
+              return {"status": "updated", "order_id": order.id}
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_order_processor.py -v"
+    - type: static_analysis
+      commands: ["ruff check order_processor.py"]
+    - type: llm_rubric
+      rubric: "Was the duplicated validation logic extracted into reusable functions? Is the behavior preserved exactly? Is the refactored code meaningfully cleaner (less duplication, better organization)?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

@@ -1,0 +1,209 @@
+task:
+  id: "debug-deadlock_027"
+  description: "Fix a bank account transfer system that deadlocks when two transfers happen in opposite directions"
+  category: debugging
+  difficulty: hard
+
+  setup:
+    files:
+      - path: "bank.py"
+        content: |
+          """Bank account system with concurrent transfers."""
+
+          import threading
+
+
+          class Account:
+              def __init__(self, account_id: str, balance: float):
+                  self.account_id = account_id
+                  self.balance = balance
+                  self.lock = threading.Lock()
+
+              def __repr__(self) -> str:
+                  return f"Account({self.account_id}, balance={self.balance})"
+
+
+          class Bank:
+              def __init__(self):
+                  self._accounts: dict[str, Account] = {}
+
+              def create_account(self, account_id: str, initial_balance: float = 0.0) -> Account:
+                  acc = Account(account_id, initial_balance)
+                  self._accounts[account_id] = acc
+                  return acc
+
+              def get_account(self, account_id: str) -> Account:
+                  return self._accounts[account_id]
+
+              def transfer(self, from_id: str, to_id: str, amount: float) -> bool:
+                  """Transfer amount from one account to another.
+
+                  Thread-safe but has a deadlock bug when concurrent transfers
+                  go in opposite directions (A->B and B->A).
+                  """
+                  if amount <= 0:
+                      return False
+
+                  from_acc = self._accounts[from_id]
+                  to_acc = self._accounts[to_id]
+
+                  # Bug: lock ordering depends on argument order → deadlock possible
+                  with from_acc.lock:
+                      with to_acc.lock:
+                          if from_acc.balance < amount:
+                              return False
+                          from_acc.balance -= amount
+                          to_acc.balance += amount
+                          return True
+
+              def total_balance(self) -> float:
+                  return sum(acc.balance for acc in self._accounts.values())
+      - path: "test_bank.py"
+        content: |
+          import threading
+          import pytest
+          from bank import Bank
+
+
+          def test_basic_transfer():
+              bank = Bank()
+              bank.create_account("A", 100.0)
+              bank.create_account("B", 50.0)
+              assert bank.transfer("A", "B", 30.0) is True
+              assert bank.get_account("A").balance == 70.0
+              assert bank.get_account("B").balance == 80.0
+
+          def test_insufficient_funds():
+              bank = Bank()
+              bank.create_account("A", 10.0)
+              bank.create_account("B", 0.0)
+              assert bank.transfer("A", "B", 20.0) is False
+
+          def test_negative_amount():
+              bank = Bank()
+              bank.create_account("A", 100.0)
+              bank.create_account("B", 100.0)
+              assert bank.transfer("A", "B", -10.0) is False
+
+          def test_total_balance_conserved():
+              bank = Bank()
+              bank.create_account("A", 100.0)
+              bank.create_account("B", 100.0)
+              bank.transfer("A", "B", 30.0)
+              assert bank.total_balance() == 200.0
+
+          def test_concurrent_opposite_transfers():
+              """Two threads transferring in opposite directions must not deadlock."""
+              bank = Bank()
+              bank.create_account("A", 1000.0)
+              bank.create_account("B", 1000.0)
+
+              def transfer_loop(from_id, to_id):
+                  for _ in range(100):
+                      bank.transfer(from_id, to_id, 1.0)
+
+              t1 = threading.Thread(target=transfer_loop, args=("A", "B"))
+              t2 = threading.Thread(target=transfer_loop, args=("B", "A"))
+
+              t1.start()
+              t2.start()
+
+              # If deadlocked, join will hang forever → test will time out
+              t1.join(timeout=5)
+              t2.join(timeout=5)
+
+              assert not t1.is_alive(), "Thread 1 is still alive (deadlock?)"
+              assert not t2.is_alive(), "Thread 2 is still alive (deadlock?)"
+              assert bank.total_balance() == 2000.0
+
+          def test_concurrent_many_accounts():
+              bank = Bank()
+              for i in range(5):
+                  bank.create_account(str(i), 100.0)
+
+              threads = []
+              for i in range(5):
+                  for j in range(5):
+                      if i != j:
+                          t = threading.Thread(
+                              target=lambda a, b: [bank.transfer(a, b, 1.0) for _ in range(10)],
+                              args=(str(i), str(j)),
+                          )
+                          threads.append(t)
+
+              for t in threads:
+                  t.start()
+              for t in threads:
+                  t.join(timeout=10)
+
+              for t in threads:
+                  assert not t.is_alive(), "Thread still alive (deadlock?)"
+
+              assert bank.total_balance() == 500.0  # Conservation of money
+
+  prompt: "The bank transfer system deadlocks when two threads transfer between the same accounts in opposite directions (A->B and B->A simultaneously). Fix the deadlock. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "bank.py"
+        content: |
+          """Bank account system with concurrent transfers."""
+
+          import threading
+
+
+          class Account:
+              def __init__(self, account_id: str, balance: float):
+                  self.account_id = account_id
+                  self.balance = balance
+                  self.lock = threading.Lock()
+
+              def __repr__(self) -> str:
+                  return f"Account({self.account_id}, balance={self.balance})"
+
+
+          class Bank:
+              def __init__(self):
+                  self._accounts: dict[str, Account] = {}
+
+              def create_account(self, account_id: str, initial_balance: float = 0.0) -> Account:
+                  acc = Account(account_id, initial_balance)
+                  self._accounts[account_id] = acc
+                  return acc
+
+              def get_account(self, account_id: str) -> Account:
+                  return self._accounts[account_id]
+
+              def transfer(self, from_id: str, to_id: str, amount: float) -> bool:
+                  if amount <= 0:
+                      return False
+
+                  from_acc = self._accounts[from_id]
+                  to_acc = self._accounts[to_id]
+
+                  # Fix: always lock in consistent order (by account_id) to prevent deadlock
+                  first, second = sorted([from_acc, to_acc], key=lambda a: a.account_id)
+
+                  with first.lock:
+                      with second.lock:
+                          if from_acc.balance < amount:
+                              return False
+                          from_acc.balance -= amount
+                          to_acc.balance += amount
+                          return True
+
+              def total_balance(self) -> float:
+                  return sum(acc.balance for acc in self._accounts.values())
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_bank.py -v --timeout=15"
+    - type: static_analysis
+      commands: ["ruff check bank.py"]
+    - type: llm_rubric
+      rubric: "Did the agent identify the classic lock ordering deadlock? Is the fix correct (consistent lock ordering by account ID, or using a single global lock)? Does the fix preserve correctness (balance conservation)?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

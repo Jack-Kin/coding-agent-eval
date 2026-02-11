@@ -1,0 +1,240 @@
+task:
+  id: "debug-sequence-gap_020"
+  description: "Debug a market data sequence checker that misses gaps when sequence numbers wrap around"
+  category: debugging
+  difficulty: medium
+
+  setup:
+    files:
+      - path: "seq_checker.py"
+        content: |
+          """Sequence number gap detector for market data feeds."""
+
+          from dataclasses import dataclass
+
+
+          @dataclass
+          class Gap:
+              expected: int
+              received: int
+              missed_count: int
+
+
+          class SequenceChecker:
+              """Tracks sequence numbers and detects gaps.
+
+              Sequence numbers are unsigned 32-bit and wrap around at max_seq.
+              """
+
+              def __init__(self, max_seq: int = 2**32 - 1):
+                  self.max_seq = max_seq
+                  self._expected: int | None = None
+                  self._gaps: list[Gap] = []
+                  self._total_messages = 0
+                  self._total_gaps = 0
+
+              def check(self, seq: int) -> Gap | None:
+                  """Process a sequence number. Returns Gap if one is detected."""
+                  self._total_messages += 1
+
+                  if self._expected is None:
+                      self._expected = (seq + 1) % (self.max_seq + 1)
+                      return None
+
+                  if seq == self._expected:
+                      self._expected = (seq + 1) % (self.max_seq + 1)
+                      return None
+
+                  # Gap detected
+                  # Bug: doesn't handle wraparound correctly
+                  missed = seq - self._expected
+                  gap = Gap(expected=self._expected, received=seq, missed_count=missed)
+                  self._gaps.append(gap)
+                  self._total_gaps += missed
+
+                  self._expected = (seq + 1) % (self.max_seq + 1)
+                  return gap
+
+              @property
+              def gaps(self) -> list[Gap]:
+                  return list(self._gaps)
+
+              @property
+              def total_messages(self) -> int:
+                  return self._total_messages
+
+              @property
+              def total_gaps(self) -> int:
+                  return self._total_gaps
+
+              @property
+              def gap_rate(self) -> float:
+                  if self._total_messages == 0:
+                      return 0.0
+                  return self._total_gaps / self._total_messages
+
+              def reset(self) -> None:
+                  self._expected = None
+                  self._gaps.clear()
+                  self._total_messages = 0
+                  self._total_gaps = 0
+      - path: "test_seq_checker.py"
+        content: |
+          import pytest
+          from seq_checker import SequenceChecker, Gap
+
+
+          def test_no_gaps():
+              sc = SequenceChecker()
+              for i in range(10):
+                  assert sc.check(i) is None
+              assert sc.total_gaps == 0
+
+          def test_simple_gap():
+              sc = SequenceChecker()
+              sc.check(0)
+              sc.check(1)
+              gap = sc.check(4)  # Missed 2, 3
+              assert gap is not None
+              assert gap.expected == 2
+              assert gap.received == 4
+              assert gap.missed_count == 2
+
+          def test_multiple_gaps():
+              sc = SequenceChecker()
+              sc.check(0)
+              sc.check(3)  # Gap of 2
+              sc.check(4)
+              sc.check(7)  # Gap of 2
+              assert len(sc.gaps) == 2
+              assert sc.total_gaps == 4
+
+          def test_first_message_no_gap():
+              sc = SequenceChecker()
+              assert sc.check(100) is None  # First message sets baseline
+
+          def test_wraparound_no_gap():
+              """Sequence wraps from max to 0 — this should NOT be a gap."""
+              sc = SequenceChecker(max_seq=255)
+              sc.check(254)
+              sc.check(255)
+              gap = sc.check(0)  # Wraparound
+              assert gap is None
+
+          def test_wraparound_with_gap():
+              """Sequence wraps but skips some numbers."""
+              sc = SequenceChecker(max_seq=255)
+              sc.check(254)
+              gap = sc.check(1)  # Missed 255 and 0
+              assert gap is not None
+              assert gap.missed_count == 2
+
+          def test_gap_near_wraparound():
+              sc = SequenceChecker(max_seq=255)
+              sc.check(250)
+              gap = sc.check(254)  # Missed 251, 252, 253
+              assert gap.missed_count == 3
+
+          def test_gap_rate():
+              sc = SequenceChecker()
+              sc.check(0)
+              sc.check(1)
+              sc.check(4)  # Gap of 2
+              assert sc.total_messages == 3
+              assert sc.total_gaps == 2
+
+          def test_reset():
+              sc = SequenceChecker()
+              sc.check(0)
+              sc.check(5)
+              sc.reset()
+              assert sc.total_messages == 0
+              assert sc.total_gaps == 0
+              assert sc.gaps == []
+
+  prompt: "The sequence checker gives negative gap counts when sequence numbers wrap around. Fix it to correctly handle unsigned sequence number wraparound. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "seq_checker.py"
+        content: |
+          """Sequence number gap detector for market data feeds."""
+
+          from dataclasses import dataclass
+
+
+          @dataclass
+          class Gap:
+              expected: int
+              received: int
+              missed_count: int
+
+
+          class SequenceChecker:
+              def __init__(self, max_seq: int = 2**32 - 1):
+                  self.max_seq = max_seq
+                  self._expected: int | None = None
+                  self._gaps: list[Gap] = []
+                  self._total_messages = 0
+                  self._total_gaps = 0
+
+              def check(self, seq: int) -> Gap | None:
+                  self._total_messages += 1
+
+                  if self._expected is None:
+                      self._expected = (seq + 1) % (self.max_seq + 1)
+                      return None
+
+                  if seq == self._expected:
+                      self._expected = (seq + 1) % (self.max_seq + 1)
+                      return None
+
+                  # Handle wraparound: compute distance in modular arithmetic
+                  if seq >= self._expected:
+                      missed = seq - self._expected
+                  else:
+                      missed = (self.max_seq + 1) - self._expected + seq
+
+                  gap = Gap(expected=self._expected, received=seq, missed_count=missed)
+                  self._gaps.append(gap)
+                  self._total_gaps += missed
+
+                  self._expected = (seq + 1) % (self.max_seq + 1)
+                  return gap
+
+              @property
+              def gaps(self) -> list[Gap]:
+                  return list(self._gaps)
+
+              @property
+              def total_messages(self) -> int:
+                  return self._total_messages
+
+              @property
+              def total_gaps(self) -> int:
+                  return self._total_gaps
+
+              @property
+              def gap_rate(self) -> float:
+                  if self._total_messages == 0:
+                      return 0.0
+                  return self._total_gaps / self._total_messages
+
+              def reset(self) -> None:
+                  self._expected = None
+                  self._gaps.clear()
+                  self._total_messages = 0
+                  self._total_gaps = 0
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_seq_checker.py -v"
+    - type: static_analysis
+      commands: ["ruff check seq_checker.py"]
+    - type: llm_rubric
+      rubric: "Did the agent fix the wraparound calculation using modular arithmetic? Does the fix handle both normal gaps and wraparound gaps correctly? Is the solution clean?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

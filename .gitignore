@@ -1,0 +1,21 @@
+# Generated outputs
+reports/*.json
+reports/*.md
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.venv/
+
+# Local private docs
+README.private.md
+
+# OS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/

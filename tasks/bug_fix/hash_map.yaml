@@ -1,0 +1,242 @@
+task:
+  id: "fix-hash-map_025"
+  description: "Fix a hash map implementation that loses entries during resize/rehash operations"
+  category: bug_fix
+  difficulty: hard
+
+  setup:
+    files:
+      - path: "hash_map.py"
+        content: |
+          """Simple hash map with separate chaining and dynamic resizing."""
+
+
+          class HashMap:
+              LOAD_FACTOR_THRESHOLD = 0.75
+
+              def __init__(self, initial_capacity: int = 8):
+                  self._capacity = initial_capacity
+                  self._size = 0
+                  self._buckets: list[list[tuple[str, object]]] = [
+                      [] for _ in range(initial_capacity)
+                  ]
+
+              def _hash(self, key: str) -> int:
+                  return hash(key) % self._capacity
+
+              def put(self, key: str, value: object) -> None:
+                  """Insert or update a key-value pair."""
+                  idx = self._hash(key)
+                  bucket = self._buckets[idx]
+
+                  for i, (k, v) in enumerate(bucket):
+                      if k == key:
+                          bucket[i] = (key, value)
+                          return
+
+                  bucket.append((key, value))
+                  self._size += 1
+
+                  if self._size / self._capacity > self.LOAD_FACTOR_THRESHOLD:
+                      self._resize()
+
+              def get(self, key: str, default: object = None) -> object:
+                  """Retrieve a value by key."""
+                  idx = self._hash(key)
+                  for k, v in self._buckets[idx]:
+                      if k == key:
+                          return v
+                  return default
+
+              def delete(self, key: str) -> bool:
+                  """Remove a key. Returns True if it existed."""
+                  idx = self._hash(key)
+                  bucket = self._buckets[idx]
+                  for i, (k, v) in enumerate(bucket):
+                      if k == key:
+                          bucket.pop(i)
+                          self._size -= 1
+                          return True
+                  return False
+
+              def __contains__(self, key: str) -> bool:
+                  return self.get(key) is not None
+
+              def __len__(self) -> int:
+                  return self._size
+
+              def keys(self) -> list[str]:
+                  return [k for bucket in self._buckets for k, v in bucket]
+
+              def _resize(self) -> None:
+                  """Double capacity and rehash all entries."""
+                  old_buckets = self._buckets
+                  self._capacity *= 2
+                  self._buckets = [[] for _ in range(self._capacity)]
+                  # Bug: doesn't reset size, causing size to double-count
+                  # Bug: uses old _hash computation (capacity already updated)
+                  # — actually this part works, but size is wrong
+
+                  for bucket in old_buckets:
+                      for key, value in bucket:
+                          self.put(key, value)  # Bug: this increments _size again!
+      - path: "test_hash_map.py"
+        content: |
+          import pytest
+          from hash_map import HashMap
+
+
+          def test_put_get():
+              m = HashMap()
+              m.put("a", 1)
+              assert m.get("a") == 1
+
+          def test_update():
+              m = HashMap()
+              m.put("a", 1)
+              m.put("a", 2)
+              assert m.get("a") == 2
+              assert len(m) == 1
+
+          def test_missing():
+              m = HashMap()
+              assert m.get("x") is None
+              assert m.get("x", "default") == "default"
+
+          def test_delete():
+              m = HashMap()
+              m.put("a", 1)
+              assert m.delete("a") is True
+              assert m.get("a") is None
+              assert len(m) == 0
+
+          def test_delete_missing():
+              m = HashMap()
+              assert m.delete("x") is False
+
+          def test_contains():
+              m = HashMap()
+              m.put("a", 1)
+              assert "a" in m
+              assert "b" not in m
+
+          def test_keys():
+              m = HashMap()
+              m.put("a", 1)
+              m.put("b", 2)
+              assert sorted(m.keys()) == ["a", "b"]
+
+          def test_resize_preserves_entries():
+              """Force a resize by adding many entries, verify all are preserved."""
+              m = HashMap(initial_capacity=4)
+              expected = {}
+              for i in range(20):
+                  key = f"key_{i}"
+                  m.put(key, i)
+                  expected[key] = i
+
+              assert len(m) == 20
+
+              for key, val in expected.items():
+                  assert m.get(key) == val, f"Lost {key} after resize"
+
+          def test_resize_size_correct():
+              """Size should be accurate after resize."""
+              m = HashMap(initial_capacity=2)
+              for i in range(10):
+                  m.put(f"k{i}", i)
+              assert len(m) == 10
+
+          def test_many_operations():
+              m = HashMap()
+              for i in range(100):
+                  m.put(str(i), i)
+              assert len(m) == 100
+              for i in range(0, 100, 2):
+                  m.delete(str(i))
+              assert len(m) == 50
+              for i in range(1, 100, 2):
+                  assert m.get(str(i)) == i
+
+  prompt: "The HashMap's _resize method corrupts the size counter — after resizing, len() returns incorrect values. Find and fix the bug. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "hash_map.py"
+        content: |
+          """Simple hash map with separate chaining and dynamic resizing."""
+
+
+          class HashMap:
+              LOAD_FACTOR_THRESHOLD = 0.75
+
+              def __init__(self, initial_capacity: int = 8):
+                  self._capacity = initial_capacity
+                  self._size = 0
+                  self._buckets: list[list[tuple[str, object]]] = [
+                      [] for _ in range(initial_capacity)
+                  ]
+
+              def _hash(self, key: str) -> int:
+                  return hash(key) % self._capacity
+
+              def put(self, key: str, value: object) -> None:
+                  idx = self._hash(key)
+                  bucket = self._buckets[idx]
+                  for i, (k, v) in enumerate(bucket):
+                      if k == key:
+                          bucket[i] = (key, value)
+                          return
+                  bucket.append((key, value))
+                  self._size += 1
+                  if self._size / self._capacity > self.LOAD_FACTOR_THRESHOLD:
+                      self._resize()
+
+              def get(self, key: str, default: object = None) -> object:
+                  idx = self._hash(key)
+                  for k, v in self._buckets[idx]:
+                      if k == key:
+                          return v
+                  return default
+
+              def delete(self, key: str) -> bool:
+                  idx = self._hash(key)
+                  bucket = self._buckets[idx]
+                  for i, (k, v) in enumerate(bucket):
+                      if k == key:
+                          bucket.pop(i)
+                          self._size -= 1
+                          return True
+                  return False
+
+              def __contains__(self, key: str) -> bool:
+                  return self.get(key) is not None
+
+              def __len__(self) -> int:
+                  return self._size
+
+              def keys(self) -> list[str]:
+                  return [k for bucket in self._buckets for k, v in bucket]
+
+              def _resize(self) -> None:
+                  old_buckets = self._buckets
+                  self._capacity *= 2
+                  self._buckets = [[] for _ in range(self._capacity)]
+                  self._size = 0  # Reset size — put() will re-count
+
+                  for bucket in old_buckets:
+                      for key, value in bucket:
+                          self.put(key, value)
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_hash_map.py -v"
+    - type: static_analysis
+      commands: ["ruff check hash_map.py"]
+    - type: llm_rubric
+      rubric: "Did the agent identify that _resize calls put() which re-increments _size without resetting it first? Is the fix correct (reset _size before re-inserting, or use a non-counting internal method)?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

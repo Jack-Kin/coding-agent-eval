@@ -1,0 +1,157 @@
+task:
+  id: "impl-pcap-stats_024"
+  description: "Implement a network packet statistics calculator that processes parsed packet records"
+  category: feature_impl
+  difficulty: medium
+
+  setup:
+    files:
+      - path: "packet_stats.py"
+        content: |
+          # Implement PacketAnalyzer class here
+          pass
+      - path: "test_packet_stats.py"
+        content: |
+          import pytest
+          from packet_stats import PacketAnalyzer
+
+
+          SAMPLE_PACKETS = [
+              {"timestamp": 1000.0, "src": "10.0.0.1", "dst": "10.0.0.2", "protocol": "TCP", "size": 1500},
+              {"timestamp": 1000.1, "src": "10.0.0.2", "dst": "10.0.0.1", "protocol": "TCP", "size": 500},
+              {"timestamp": 1000.2, "src": "10.0.0.1", "dst": "10.0.0.3", "protocol": "UDP", "size": 200},
+              {"timestamp": 1000.5, "src": "10.0.0.3", "dst": "10.0.0.1", "protocol": "UDP", "size": 100},
+              {"timestamp": 1001.0, "src": "10.0.0.1", "dst": "10.0.0.2", "protocol": "TCP", "size": 1500},
+              {"timestamp": 1001.2, "src": "10.0.0.4", "dst": "10.0.0.1", "protocol": "ICMP", "size": 64},
+          ]
+
+
+          def test_total_packets():
+              a = PacketAnalyzer(SAMPLE_PACKETS)
+              assert a.total_packets == 6
+
+          def test_total_bytes():
+              a = PacketAnalyzer(SAMPLE_PACKETS)
+              assert a.total_bytes == 1500 + 500 + 200 + 100 + 1500 + 64
+
+          def test_protocol_breakdown():
+              a = PacketAnalyzer(SAMPLE_PACKETS)
+              breakdown = a.protocol_breakdown()
+              assert breakdown["TCP"] == 3
+              assert breakdown["UDP"] == 2
+              assert breakdown["ICMP"] == 1
+
+          def test_top_talkers():
+              a = PacketAnalyzer(SAMPLE_PACKETS)
+              talkers = a.top_talkers(n=2)
+              assert talkers[0][0] == "10.0.0.1"  # Most packets (3 sent)
+              assert len(talkers) == 2
+
+          def test_bytes_per_second():
+              a = PacketAnalyzer(SAMPLE_PACKETS)
+              bps = a.bytes_per_second()
+              duration = 1001.2 - 1000.0  # 1.2 seconds
+              expected = (1500 + 500 + 200 + 100 + 1500 + 64) / duration
+              assert abs(bps - expected) < 0.1
+
+          def test_filter_by_protocol():
+              a = PacketAnalyzer(SAMPLE_PACKETS)
+              tcp = a.filter_by_protocol("TCP")
+              assert len(tcp) == 3
+
+          def test_filter_by_src():
+              a = PacketAnalyzer(SAMPLE_PACKETS)
+              from_1 = a.filter_by_src("10.0.0.1")
+              assert len(from_1) == 3
+
+          def test_conversation_pairs():
+              a = PacketAnalyzer(SAMPLE_PACKETS)
+              pairs = a.conversation_pairs()
+              assert ("10.0.0.1", "10.0.0.2") in pairs or ("10.0.0.2", "10.0.0.1") in pairs
+              pair_key = ("10.0.0.1", "10.0.0.2")
+              rkey = ("10.0.0.2", "10.0.0.1")
+              total = pairs.get(pair_key, 0) + pairs.get(rkey, 0)
+              assert total == 3  # 2 from 10.0.0.1->10.0.0.2 + 1 reverse
+
+          def test_empty_packets():
+              a = PacketAnalyzer([])
+              assert a.total_packets == 0
+              assert a.total_bytes == 0
+              assert a.bytes_per_second() == 0.0
+              assert a.top_talkers() == []
+
+          def test_avg_packet_size():
+              a = PacketAnalyzer(SAMPLE_PACKETS)
+              avg = a.avg_packet_size()
+              expected = (1500 + 500 + 200 + 100 + 1500 + 64) / 6
+              assert abs(avg - expected) < 0.01
+
+  prompt: "Implement a PacketAnalyzer class in packet_stats.py that analyzes network packet records. It should support: total_packets, total_bytes, protocol_breakdown(), top_talkers(n), bytes_per_second(), filter_by_protocol(proto), filter_by_src(ip), conversation_pairs(), and avg_packet_size(). Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "packet_stats.py"
+        content: |
+          from collections import Counter, defaultdict
+
+
+          class PacketAnalyzer:
+              def __init__(self, packets: list[dict]):
+                  self._packets = packets
+
+              @property
+              def total_packets(self) -> int:
+                  return len(self._packets)
+
+              @property
+              def total_bytes(self) -> int:
+                  return sum(p["size"] for p in self._packets)
+
+              def avg_packet_size(self) -> float:
+                  if not self._packets:
+                      return 0.0
+                  return self.total_bytes / self.total_packets
+
+              def protocol_breakdown(self) -> dict[str, int]:
+                  return dict(Counter(p["protocol"] for p in self._packets))
+
+              def top_talkers(self, n: int = 5) -> list[tuple[str, int]]:
+                  if not self._packets:
+                      return []
+                  counts = Counter(p["src"] for p in self._packets)
+                  return counts.most_common(n)
+
+              def bytes_per_second(self) -> float:
+                  if len(self._packets) < 2:
+                      return 0.0
+                  timestamps = [p["timestamp"] for p in self._packets]
+                  duration = max(timestamps) - min(timestamps)
+                  if duration == 0:
+                      return 0.0
+                  return self.total_bytes / duration
+
+              def filter_by_protocol(self, protocol: str) -> list[dict]:
+                  return [p for p in self._packets if p["protocol"] == protocol]
+
+              def filter_by_src(self, ip: str) -> list[dict]:
+                  return [p for p in self._packets if p["src"] == ip]
+
+              def conversation_pairs(self) -> dict[tuple[str, str], int]:
+                  pairs: dict[tuple[str, str], int] = defaultdict(int)
+                  for p in self._packets:
+                      key = (p["src"], p["dst"])
+                      pairs[key] += 1
+                  return dict(pairs)
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_packet_stats.py -v"
+    - type: static_analysis
+      commands: ["ruff check packet_stats.py"]
+    - type: llm_rubric
+      rubric: "Does the implementation cover all required methods? Is it correct and handles empty input gracefully? Is the code clean and idiomatic Python?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

@@ -1,0 +1,203 @@
+task:
+  id: "refactor-type-annotations_026"
+  description: "Add comprehensive type annotations to an untyped utility module and fix type errors"
+  category: refactor
+  difficulty: easy
+
+  setup:
+    files:
+      - path: "utils.py"
+        content: |
+          """Utility functions for data transformation."""
+
+          from collections import defaultdict
+
+
+          def chunk(items, size):
+              """Split a list into chunks of given size."""
+              result = []
+              for i in range(0, len(items), size):
+                  result.append(items[i:i + size])
+              return result
+
+
+          def flatten(nested):
+              """Flatten a list of lists into a single list."""
+              result = []
+              for item in nested:
+                  if isinstance(item, list):
+                      result.extend(flatten(item))
+                  else:
+                      result.append(item)
+              return result
+
+
+          def group_by(items, key_func):
+              """Group items by the result of key_func."""
+              groups = defaultdict(list)
+              for item in items:
+                  groups[key_func(item)].append(item)
+              return dict(groups)
+
+
+          def first(items, predicate=None, default=None):
+              """Return first item matching predicate, or default."""
+              for item in items:
+                  if predicate is None or predicate(item):
+                      return item
+              return default
+
+
+          def compact(items):
+              """Remove None values from a list."""
+              return [x for x in items if x is not None]
+
+
+          def unique(items, key_func=None):
+              """Return unique items preserving order."""
+              seen = set()
+              result = []
+              for item in items:
+                  k = key_func(item) if key_func else item
+                  if k not in seen:
+                      seen.add(k)
+                      result.append(item)
+              return result
+      - path: "test_utils.py"
+        content: |
+          import pytest
+          from utils import chunk, flatten, group_by, first, compact, unique
+
+
+          def test_chunk_basic():
+              assert chunk([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]
+
+          def test_chunk_exact():
+              assert chunk([1, 2, 3, 4], 2) == [[1, 2], [3, 4]]
+
+          def test_chunk_empty():
+              assert chunk([], 3) == []
+
+          def test_flatten_basic():
+              assert flatten([[1, 2], [3, 4]]) == [1, 2, 3, 4]
+
+          def test_flatten_nested():
+              assert flatten([1, [2, [3, [4]]]]) == [1, 2, 3, 4]
+
+          def test_flatten_empty():
+              assert flatten([]) == []
+
+          def test_group_by():
+              items = [{"name": "a", "type": "x"}, {"name": "b", "type": "x"}, {"name": "c", "type": "y"}]
+              groups = group_by(items, lambda i: i["type"])
+              assert len(groups["x"]) == 2
+              assert len(groups["y"]) == 1
+
+          def test_first_basic():
+              assert first([1, 2, 3]) == 1
+
+          def test_first_predicate():
+              assert first([1, 2, 3, 4], lambda x: x > 2) == 3
+
+          def test_first_default():
+              assert first([], default="none") == "none"
+
+          def test_compact():
+              assert compact([1, None, 2, None, 3]) == [1, 2, 3]
+
+          def test_compact_all_none():
+              assert compact([None, None]) == []
+
+          def test_unique():
+              assert unique([1, 2, 2, 3, 1]) == [1, 2, 3]
+
+          def test_unique_key_func():
+              items = [{"id": 1, "v": "a"}, {"id": 2, "v": "b"}, {"id": 1, "v": "c"}]
+              result = unique(items, key_func=lambda x: x["id"])
+              assert len(result) == 2
+
+          # Type annotation tests — verify the module passes mypy
+          def test_chunk_type() -> None:
+              result: list[list[int]] = chunk([1, 2, 3], 2)
+              assert isinstance(result, list)
+
+          def test_group_by_type() -> None:
+              result: dict[str, list[str]] = group_by(["aa", "ab", "ba"], lambda s: s[0])
+              assert isinstance(result, dict)
+
+  prompt: "Add type annotations to all functions in utils.py. The module should pass mypy --strict (you can relax it to --strict minus --disallow-any-generics if needed). All existing tests must still pass. Run the tests and mypy to verify."
+
+  reference_solution:
+    files:
+      - path: "utils.py"
+        content: |
+          """Utility functions for data transformation."""
+
+          from collections import defaultdict
+          from typing import Any, Callable, TypeVar
+
+          T = TypeVar("T")
+          K = TypeVar("K")
+
+
+          def chunk(items: list[T], size: int) -> list[list[T]]:
+              result: list[list[T]] = []
+              for i in range(0, len(items), size):
+                  result.append(items[i:i + size])
+              return result
+
+
+          def flatten(nested: list[Any]) -> list[Any]:
+              result: list[Any] = []
+              for item in nested:
+                  if isinstance(item, list):
+                      result.extend(flatten(item))
+                  else:
+                      result.append(item)
+              return result
+
+
+          def group_by(items: list[T], key_func: Callable[[T], K]) -> dict[K, list[T]]:
+              groups: dict[K, list[T]] = defaultdict(list)
+              for item in items:
+                  groups[key_func(item)].append(item)
+              return dict(groups)
+
+
+          def first(
+              items: list[T],
+              predicate: Callable[[T], bool] | None = None,
+              default: T | None = None,
+          ) -> T | None:
+              for item in items:
+                  if predicate is None or predicate(item):
+                      return item
+              return default
+
+
+          def compact(items: list[T | None]) -> list[T]:
+              return [x for x in items if x is not None]
+
+
+          def unique(items: list[T], key_func: Callable[[T], Any] | None = None) -> list[T]:
+              seen: set[Any] = set()
+              result: list[T] = []
+              for item in items:
+                  k = key_func(item) if key_func else item
+                  if k not in seen:
+                      seen.add(k)
+                      result.append(item)
+              return result
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_utils.py -v"
+    - type: static_analysis
+      commands: ["ruff check utils.py"]
+    - type: llm_rubric
+      rubric: "Were comprehensive type annotations added to all functions? Do they use generics (TypeVar) appropriately? Are the annotations correct and meaningful (not just Any everywhere)? Do all tests still pass?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

@@ -1,0 +1,225 @@
+task:
+  id: "fix-async-timeout_014"
+  description: "Fix an async retry function that doesn't properly respect timeout and retries infinite times on certain errors"
+  category: bug_fix
+  difficulty: hard
+
+  setup:
+    files:
+      - path: "retry.py"
+        content: |
+          import asyncio
+          from typing import Callable, TypeVar
+
+          T = TypeVar("T")
+
+
+          class RetryExhausted(Exception):
+              """All retries failed."""
+              def __init__(self, attempts: int, last_error: Exception):
+                  self.attempts = attempts
+                  self.last_error = last_error
+                  super().__init__(f"Failed after {attempts} attempts: {last_error}")
+
+
+          async def retry_async(
+              func: Callable[..., T],
+              *args,
+              max_retries: int = 3,
+              base_delay: float = 0.1,
+              timeout: float = 5.0,
+              retryable_exceptions: tuple = (Exception,),
+          ) -> T:
+              """Retry an async function with exponential backoff.
+
+              Args:
+                  func: Async callable to retry.
+                  max_retries: Maximum number of retry attempts.
+                  base_delay: Initial delay between retries (doubled each time).
+                  timeout: Overall timeout for all attempts combined.
+                  retryable_exceptions: Exception types that trigger a retry.
+
+              Returns:
+                  The function's return value.
+
+              Raises:
+                  RetryExhausted: If all retries fail.
+                  asyncio.TimeoutError: If overall timeout is exceeded.
+              """
+              last_error = None
+              attempt = 0
+
+              while attempt < max_retries:
+                  try:
+                      return await func(*args)
+                  except retryable_exceptions as e:
+                      last_error = e
+                      attempt += 1
+                      delay = base_delay * (2 ** attempt)
+                      await asyncio.sleep(delay)
+                  except Exception:
+                      # Bug: non-retryable exceptions are silently swallowed
+                      # and the loop continues instead of re-raising
+                      attempt += 1
+
+              raise RetryExhausted(attempt, last_error)
+      - path: "test_retry.py"
+        content: |
+          import asyncio
+          import pytest
+          from retry import retry_async, RetryExhausted
+
+
+          @pytest.fixture
+          def event_loop():
+              loop = asyncio.new_event_loop()
+              yield loop
+              loop.close()
+
+
+          @pytest.mark.asyncio
+          async def test_success_first_try():
+              async def ok():
+                  return 42
+              result = await retry_async(ok)
+              assert result == 42
+
+          @pytest.mark.asyncio
+          async def test_success_after_retries():
+              call_count = 0
+              async def flaky():
+                  nonlocal call_count
+                  call_count += 1
+                  if call_count < 3:
+                      raise ValueError("not yet")
+                  return "ok"
+              result = await retry_async(flaky, base_delay=0.01)
+              assert result == "ok"
+              assert call_count == 3
+
+          @pytest.mark.asyncio
+          async def test_all_retries_exhausted():
+              async def always_fail():
+                  raise ValueError("fail")
+              with pytest.raises(RetryExhausted) as exc_info:
+                  await retry_async(always_fail, max_retries=3, base_delay=0.01)
+              assert exc_info.value.attempts == 3
+
+          @pytest.mark.asyncio
+          async def test_non_retryable_exception():
+              """Non-retryable exceptions should propagate immediately."""
+              call_count = 0
+              async def type_error():
+                  nonlocal call_count
+                  call_count += 1
+                  raise TypeError("not retryable")
+
+              with pytest.raises(TypeError):
+                  await retry_async(
+                      type_error,
+                      max_retries=5,
+                      base_delay=0.01,
+                      retryable_exceptions=(ValueError,),
+                  )
+              assert call_count == 1  # Should not retry
+
+          @pytest.mark.asyncio
+          async def test_overall_timeout():
+              """Should raise TimeoutError if overall timeout is exceeded."""
+              async def slow_fail():
+                  await asyncio.sleep(0.5)
+                  raise ValueError("slow")
+
+              with pytest.raises(asyncio.TimeoutError):
+                  await retry_async(
+                      slow_fail,
+                      max_retries=10,
+                      base_delay=0.5,
+                      timeout=0.3,
+                  )
+
+          @pytest.mark.asyncio
+          async def test_timeout_after_some_retries():
+              call_count = 0
+              async def fail_then_slow():
+                  nonlocal call_count
+                  call_count += 1
+                  raise ValueError("fail")
+
+              with pytest.raises((asyncio.TimeoutError, RetryExhausted)):
+                  await retry_async(
+                      fail_then_slow,
+                      max_retries=100,
+                      base_delay=0.01,
+                      timeout=0.1,
+                  )
+              # Should have stopped well before 100 retries
+              assert call_count < 20
+
+          @pytest.mark.asyncio
+          async def test_retry_exhausted_has_last_error():
+              async def fail():
+                  raise ValueError("specific error")
+              with pytest.raises(RetryExhausted) as exc_info:
+                  await retry_async(fail, max_retries=2, base_delay=0.01)
+              assert "specific error" in str(exc_info.value.last_error)
+
+  prompt: "The retry_async function has two bugs: (1) non-retryable exceptions are swallowed instead of propagated, and (2) the overall timeout is never enforced. Fix both issues. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "retry.py"
+        content: |
+          import asyncio
+          from typing import Callable, TypeVar
+
+          T = TypeVar("T")
+
+
+          class RetryExhausted(Exception):
+              def __init__(self, attempts: int, last_error: Exception):
+                  self.attempts = attempts
+                  self.last_error = last_error
+                  super().__init__(f"Failed after {attempts} attempts: {last_error}")
+
+
+          async def retry_async(
+              func: Callable[..., T],
+              *args,
+              max_retries: int = 3,
+              base_delay: float = 0.1,
+              timeout: float = 5.0,
+              retryable_exceptions: tuple = (Exception,),
+          ) -> T:
+              last_error = None
+              attempt = 0
+
+              async def _inner():
+                  nonlocal last_error, attempt
+                  while attempt < max_retries:
+                      try:
+                          return await func(*args)
+                      except retryable_exceptions as e:
+                          last_error = e
+                          attempt += 1
+                          if attempt < max_retries:
+                              delay = base_delay * (2 ** attempt)
+                              await asyncio.sleep(delay)
+                      # Non-retryable exceptions propagate naturally (no bare except)
+
+                  raise RetryExhausted(attempt, last_error)
+
+              return await asyncio.wait_for(_inner(), timeout=timeout)
+
+  graders:
+    - type: deterministic_tests
+      command: "pip install pytest-asyncio -q && pytest test_retry.py -v"
+    - type: static_analysis
+      commands: ["ruff check retry.py"]
+    - type: llm_rubric
+      rubric: "Did the fix: (1) remove the bare except that swallowed non-retryable exceptions, and (2) add asyncio.wait_for or equivalent for overall timeout? Are both fixes correct?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

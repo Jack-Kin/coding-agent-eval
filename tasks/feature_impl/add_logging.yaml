@@ -1,0 +1,146 @@
+task:
+  id: "impl-logging_015"
+  description: "Add structured logging to an existing data processing pipeline"
+  category: feature_impl
+  difficulty: easy
+
+  setup:
+    files:
+      - path: "pipeline.py"
+        content: |
+          import time
+
+
+          class DataPipeline:
+              """A simple ETL pipeline that processes records through stages."""
+
+              def __init__(self, name: str):
+                  self.name = name
+                  self._stages: list[tuple[str, callable]] = []
+
+              def add_stage(self, name: str, func: callable) -> "DataPipeline":
+                  self._stages.append((name, func))
+                  return self
+
+              def run(self, records: list[dict]) -> list[dict]:
+                  """Run all records through all stages sequentially."""
+                  current = records
+                  for stage_name, func in self._stages:
+                      current = [func(r) for r in current if r is not None]
+                  return current
+      - path: "test_pipeline.py"
+        content: |
+          import json
+          import logging
+          import pytest
+          from pipeline import DataPipeline
+
+
+          def test_basic_pipeline():
+              p = DataPipeline("test")
+              p.add_stage("double", lambda r: {**r, "val": r["val"] * 2})
+              result = p.run([{"val": 1}, {"val": 2}])
+              assert result == [{"val": 2}, {"val": 4}]
+
+          def test_empty_input():
+              p = DataPipeline("test")
+              p.add_stage("noop", lambda r: r)
+              assert p.run([]) == []
+
+          def test_filter_stage():
+              p = DataPipeline("test")
+              p.add_stage("filter", lambda r: r if r["val"] > 0 else None)
+              result = p.run([{"val": 1}, {"val": -1}, {"val": 2}])
+              assert result == [{"val": 1}, {"val": 2}]
+
+          def test_logging_start_end(caplog):
+              """Pipeline should log start and completion."""
+              p = DataPipeline("test_pipe")
+              p.add_stage("noop", lambda r: r)
+              with caplog.at_level(logging.INFO):
+                  p.run([{"val": 1}])
+              assert any("test_pipe" in r.message and "start" in r.message.lower() for r in caplog.records)
+              assert any("complet" in r.message.lower() for r in caplog.records)
+
+          def test_logging_stage_info(caplog):
+              """Each stage should log its name and record counts."""
+              p = DataPipeline("pipe")
+              p.add_stage("transform", lambda r: r)
+              with caplog.at_level(logging.INFO):
+                  p.run([{"val": 1}, {"val": 2}])
+              assert any("transform" in r.message for r in caplog.records)
+
+          def test_logging_error(caplog):
+              """Errors in stages should be logged."""
+              p = DataPipeline("pipe")
+              def bad_stage(r):
+                  raise ValueError("boom")
+              p.add_stage("bad", bad_stage)
+              with caplog.at_level(logging.ERROR):
+                  with pytest.raises(Exception):
+                      p.run([{"val": 1}])
+              assert any("error" in r.message.lower() or r.levelno >= logging.ERROR for r in caplog.records)
+
+          def test_logging_record_counts(caplog):
+              """Should log input/output record counts per stage."""
+              p = DataPipeline("pipe")
+              p.add_stage("filter", lambda r: r if r["val"] > 0 else None)
+              with caplog.at_level(logging.INFO):
+                  p.run([{"val": 1}, {"val": -1}, {"val": 2}])
+              # Should log that 3 records went in and 2 came out
+              log_text = " ".join(r.message for r in caplog.records)
+              assert "3" in log_text
+              assert "2" in log_text
+
+  prompt: "Add structured logging to the DataPipeline class using Python's logging module. Log pipeline start/end, each stage with record counts (input/output), and errors. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "pipeline.py"
+        content: |
+          import logging
+          import time
+
+          logger = logging.getLogger(__name__)
+
+
+          class DataPipeline:
+              def __init__(self, name: str):
+                  self.name = name
+                  self._stages: list[tuple[str, callable]] = []
+
+              def add_stage(self, name: str, func: callable) -> "DataPipeline":
+                  self._stages.append((name, func))
+                  return self
+
+              def run(self, records: list[dict]) -> list[dict]:
+                  logger.info(f"Pipeline '{self.name}' starting with {len(records)} records")
+                  current = records
+
+                  for stage_name, func in self._stages:
+                      input_count = len(current)
+                      try:
+                          current = [func(r) for r in current if r is not None]
+                      except Exception as e:
+                          logger.error(f"Pipeline '{self.name}' error in stage '{stage_name}': {e}")
+                          raise
+                      output_count = len(current)
+                      logger.info(
+                          f"Stage '{stage_name}': {input_count} -> {output_count} records"
+                      )
+
+                  logger.info(f"Pipeline '{self.name}' completed: {len(current)} records")
+                  return current
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_pipeline.py -v"
+    - type: static_analysis
+      commands: ["ruff check pipeline.py"]
+    - type: llm_rubric
+      rubric: "Is logging properly integrated using Python's logging module? Does it log pipeline start/end, per-stage record counts, and errors? Is the implementation clean?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

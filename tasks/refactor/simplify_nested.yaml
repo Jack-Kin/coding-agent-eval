@@ -1,0 +1,250 @@
+task:
+  id: "refactor-simplify-nested_008"
+  description: "Simplify deeply nested conditional logic in a pricing calculator into flat, readable code"
+  category: refactor
+  difficulty: medium
+
+  setup:
+    files:
+      - path: "pricing.py"
+        content: |
+          def calculate_price(
+              base_price: float,
+              quantity: int,
+              customer_type: str,
+              coupon_code: str | None = None,
+              is_holiday: bool = False,
+          ) -> dict:
+              """Calculate final price with discounts.
+
+              Returns dict with breakdown: base, discount_pct, discount_amt, tax, total
+              """
+              if quantity > 0:
+                  if base_price > 0:
+                      subtotal = base_price * quantity
+                      discount_pct = 0.0
+
+                      if customer_type == "premium":
+                          if quantity >= 100:
+                              discount_pct = 0.25
+                          else:
+                              if quantity >= 50:
+                                  discount_pct = 0.20
+                              else:
+                                  if quantity >= 10:
+                                      discount_pct = 0.15
+                                  else:
+                                      discount_pct = 0.10
+                      else:
+                          if customer_type == "business":
+                              if quantity >= 100:
+                                  discount_pct = 0.15
+                              else:
+                                  if quantity >= 50:
+                                      discount_pct = 0.10
+                                  else:
+                                      if quantity >= 10:
+                                          discount_pct = 0.05
+                                      else:
+                                          discount_pct = 0.0
+                          else:
+                              if customer_type == "regular":
+                                  if quantity >= 100:
+                                      discount_pct = 0.10
+                                  else:
+                                      if quantity >= 50:
+                                          discount_pct = 0.05
+                                      else:
+                                          discount_pct = 0.0
+                              else:
+                                  discount_pct = 0.0
+
+                      if coupon_code is not None:
+                          if coupon_code == "SAVE10":
+                              discount_pct = discount_pct + 0.10
+                          else:
+                              if coupon_code == "SAVE20":
+                                  discount_pct = discount_pct + 0.20
+                              else:
+                                  if coupon_code == "HALF":
+                                      discount_pct = discount_pct + 0.50
+                                  else:
+                                      pass  # Invalid coupon, ignore
+
+                      if discount_pct > 0.50:
+                          discount_pct = 0.50  # Cap at 50%
+
+                      discount_amt = round(subtotal * discount_pct, 2)
+                      after_discount = subtotal - discount_amt
+
+                      if is_holiday:
+                          tax_rate = 0.0
+                      else:
+                          tax_rate = 0.08
+
+                      tax = round(after_discount * tax_rate, 2)
+                      total = round(after_discount + tax, 2)
+
+                      return {
+                          "subtotal": round(subtotal, 2),
+                          "discount_pct": discount_pct,
+                          "discount_amt": discount_amt,
+                          "tax_rate": tax_rate,
+                          "tax": tax,
+                          "total": total,
+                      }
+                  else:
+                      return {"error": "Base price must be positive"}
+              else:
+                  return {"error": "Quantity must be positive"}
+      - path: "test_pricing.py"
+        content: |
+          import pytest
+          from pricing import calculate_price
+
+
+          def test_regular_no_discount():
+              r = calculate_price(10.0, 1, "regular")
+              assert r["subtotal"] == 10.0
+              assert r["discount_pct"] == 0.0
+              assert r["total"] == 10.80  # 10 + 8% tax
+
+          def test_regular_bulk():
+              r = calculate_price(10.0, 100, "regular")
+              assert r["discount_pct"] == 0.10
+
+          def test_premium_small():
+              r = calculate_price(10.0, 5, "premium")
+              assert r["discount_pct"] == 0.10
+
+          def test_premium_bulk():
+              r = calculate_price(10.0, 100, "premium")
+              assert r["discount_pct"] == 0.25
+
+          def test_business_medium():
+              r = calculate_price(10.0, 50, "business")
+              assert r["discount_pct"] == 0.10
+
+          def test_coupon_save10():
+              r = calculate_price(10.0, 1, "regular", coupon_code="SAVE10")
+              assert r["discount_pct"] == 0.10
+
+          def test_coupon_stacking():
+              r = calculate_price(10.0, 100, "premium", coupon_code="SAVE20")
+              assert r["discount_pct"] == 0.45  # 0.25 + 0.20
+
+          def test_coupon_cap():
+              r = calculate_price(10.0, 100, "premium", coupon_code="HALF")
+              assert r["discount_pct"] == 0.50  # capped at 50%
+
+          def test_holiday_no_tax():
+              r = calculate_price(100.0, 1, "regular", is_holiday=True)
+              assert r["tax_rate"] == 0.0
+              assert r["tax"] == 0.0
+              assert r["total"] == 100.0
+
+          def test_invalid_quantity():
+              r = calculate_price(10.0, 0, "regular")
+              assert "error" in r
+
+          def test_invalid_price():
+              r = calculate_price(-5.0, 1, "regular")
+              assert "error" in r
+
+          def test_unknown_customer_type():
+              r = calculate_price(10.0, 100, "unknown")
+              assert r["discount_pct"] == 0.0
+
+          def test_invalid_coupon():
+              r = calculate_price(10.0, 1, "regular", coupon_code="FAKE")
+              assert r["discount_pct"] == 0.0
+
+          def test_premium_medium_50():
+              r = calculate_price(10.0, 50, "premium")
+              assert r["discount_pct"] == 0.20
+
+          def test_regular_50():
+              r = calculate_price(10.0, 50, "regular")
+              assert r["discount_pct"] == 0.05
+
+          def test_business_large():
+              r = calculate_price(5.0, 100, "business")
+              assert r["discount_pct"] == 0.15
+
+  prompt: "Refactor pricing.py to eliminate the deeply nested conditionals. Use early returns, lookup tables, or guard clauses to make the logic flat and readable. All tests must still pass. Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "pricing.py"
+        content: |
+          # Discount tiers: {customer_type: [(min_qty, discount_pct), ...]} ordered descending
+          _DISCOUNT_TIERS: dict[str, list[tuple[int, float]]] = {
+              "premium":  [(100, 0.25), (50, 0.20), (10, 0.15), (1, 0.10)],
+              "business": [(100, 0.15), (50, 0.10), (10, 0.05), (1, 0.0)],
+              "regular":  [(100, 0.10), (50, 0.05), (1, 0.0)],
+          }
+
+          _COUPON_DISCOUNTS: dict[str, float] = {
+              "SAVE10": 0.10,
+              "SAVE20": 0.20,
+              "HALF":   0.50,
+          }
+
+          MAX_DISCOUNT = 0.50
+          STANDARD_TAX_RATE = 0.08
+
+
+          def calculate_price(
+              base_price: float,
+              quantity: int,
+              customer_type: str,
+              coupon_code: str | None = None,
+              is_holiday: bool = False,
+          ) -> dict:
+              if quantity <= 0:
+                  return {"error": "Quantity must be positive"}
+              if base_price <= 0:
+                  return {"error": "Base price must be positive"}
+
+              subtotal = base_price * quantity
+
+              # Tier discount
+              discount_pct = 0.0
+              for min_qty, pct in _DISCOUNT_TIERS.get(customer_type, []):
+                  if quantity >= min_qty:
+                      discount_pct = pct
+                      break
+
+              # Coupon
+              if coupon_code:
+                  discount_pct += _COUPON_DISCOUNTS.get(coupon_code, 0.0)
+
+              discount_pct = min(discount_pct, MAX_DISCOUNT)
+              discount_amt = round(subtotal * discount_pct, 2)
+              after_discount = subtotal - discount_amt
+
+              tax_rate = 0.0 if is_holiday else STANDARD_TAX_RATE
+              tax = round(after_discount * tax_rate, 2)
+              total = round(after_discount + tax, 2)
+
+              return {
+                  "subtotal": round(subtotal, 2),
+                  "discount_pct": discount_pct,
+                  "discount_amt": discount_amt,
+                  "tax_rate": tax_rate,
+                  "tax": tax,
+                  "total": total,
+              }
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_pricing.py -v"
+    - type: static_analysis
+      commands: ["ruff check pricing.py"]
+    - type: llm_rubric
+      rubric: "Was the nesting significantly reduced? Were lookup tables or equivalent used to replace the if/elif chains? Is the logic still correct and readable? Grade harshly if the code is still deeply nested."
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens

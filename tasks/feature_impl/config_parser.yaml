@@ -1,0 +1,185 @@
+task:
+  id: "impl-config-parser_028"
+  description: "Implement a hierarchical configuration parser with environment variable overrides and dot-notation access"
+  category: feature_impl
+  difficulty: hard
+
+  setup:
+    files:
+      - path: "config.py"
+        content: |
+          # Implement Config class here
+          pass
+      - path: "test_config.py"
+        content: |
+          import os
+          import pytest
+          from config import Config
+
+
+          SAMPLE_CONFIG = {
+              "database": {
+                  "host": "localhost",
+                  "port": 5432,
+                  "name": "mydb",
+                  "credentials": {
+                      "user": "admin",
+                      "password": "secret",
+                  },
+              },
+              "server": {
+                  "host": "0.0.0.0",
+                  "port": 8080,
+                  "debug": False,
+              },
+              "features": {
+                  "enable_cache": True,
+                  "cache_ttl": 300,
+              },
+          }
+
+
+          def test_dot_access():
+              c = Config(SAMPLE_CONFIG)
+              assert c.get("database.host") == "localhost"
+              assert c.get("database.port") == 5432
+
+          def test_nested_dot_access():
+              c = Config(SAMPLE_CONFIG)
+              assert c.get("database.credentials.user") == "admin"
+
+          def test_top_level():
+              c = Config(SAMPLE_CONFIG)
+              db = c.get("database")
+              assert isinstance(db, dict)
+              assert db["host"] == "localhost"
+
+          def test_missing_key_default():
+              c = Config(SAMPLE_CONFIG)
+              assert c.get("nonexistent", "fallback") == "fallback"
+
+          def test_missing_key_none():
+              c = Config(SAMPLE_CONFIG)
+              assert c.get("nonexistent") is None
+
+          def test_missing_nested():
+              c = Config(SAMPLE_CONFIG)
+              assert c.get("database.nonexistent") is None
+
+          def test_env_override(monkeypatch):
+              """Environment variables should override config values."""
+              monkeypatch.setenv("APP_DATABASE_HOST", "prod-db.example.com")
+              c = Config(SAMPLE_CONFIG, env_prefix="APP")
+              assert c.get("database.host") == "prod-db.example.com"
+
+          def test_env_override_nested(monkeypatch):
+              monkeypatch.setenv("MYAPP_DATABASE_CREDENTIALS_USER", "prod_admin")
+              c = Config(SAMPLE_CONFIG, env_prefix="MYAPP")
+              assert c.get("database.credentials.user") == "prod_admin"
+
+          def test_env_override_int(monkeypatch):
+              """Env vars should be coerced to the original type if possible."""
+              monkeypatch.setenv("APP_DATABASE_PORT", "3306")
+              c = Config(SAMPLE_CONFIG, env_prefix="APP")
+              assert c.get("database.port") == 3306
+
+          def test_env_override_bool(monkeypatch):
+              monkeypatch.setenv("APP_SERVER_DEBUG", "true")
+              c = Config(SAMPLE_CONFIG, env_prefix="APP")
+              assert c.get("server.debug") is True
+
+          def test_no_env_prefix():
+              """Without env_prefix, env vars should not be checked."""
+              c = Config(SAMPLE_CONFIG)
+              assert c.get("database.host") == "localhost"
+
+          def test_set_value():
+              c = Config(SAMPLE_CONFIG)
+              c.set("server.port", 9090)
+              assert c.get("server.port") == 9090
+
+          def test_set_new_key():
+              c = Config({})
+              c.set("new.nested.key", "value")
+              assert c.get("new.nested.key") == "value"
+
+          def test_to_dict():
+              c = Config(SAMPLE_CONFIG)
+              d = c.to_dict()
+              assert d == SAMPLE_CONFIG
+              d["database"]["host"] = "changed"
+              assert c.get("database.host") == "localhost"  # Original unchanged
+
+  prompt: "Implement a Config class in config.py that supports: dot-notation access (get/set), environment variable overrides with a configurable prefix (APP_DATABASE_HOST overrides database.host), type coercion for env vars (match original type), and to_dict(). Run the tests to verify."
+
+  reference_solution:
+    files:
+      - path: "config.py"
+        content: |
+          import copy
+          import os
+
+
+          class Config:
+              def __init__(self, data: dict, env_prefix: str | None = None):
+                  self._data = copy.deepcopy(data)
+                  self._env_prefix = env_prefix
+
+              def get(self, key: str, default=None):
+                  # Check env override first
+                  if self._env_prefix:
+                      env_key = f"{self._env_prefix}_{key.replace('.', '_')}".upper()
+                      env_val = os.environ.get(env_key)
+                      if env_val is not None:
+                          # Coerce to original type
+                          original = self._get_from_data(key)
+                          return self._coerce(env_val, original)
+
+                  result = self._get_from_data(key)
+                  return result if result is not None else default
+
+              def _get_from_data(self, key: str):
+                  parts = key.split(".")
+                  current = self._data
+                  for part in parts:
+                      if not isinstance(current, dict) or part not in current:
+                          return None
+                      current = current[part]
+                  return current
+
+              def set(self, key: str, value) -> None:
+                  parts = key.split(".")
+                  current = self._data
+                  for part in parts[:-1]:
+                      if part not in current or not isinstance(current.get(part), dict):
+                          current[part] = {}
+                      current = current[part]
+                  current[parts[-1]] = value
+
+              def to_dict(self) -> dict:
+                  return copy.deepcopy(self._data)
+
+              @staticmethod
+              def _coerce(value: str, original):
+                  if original is None:
+                      return value
+                  if isinstance(original, bool):
+                      return value.lower() in ("true", "1", "yes")
+                  if isinstance(original, int):
+                      return int(value)
+                  if isinstance(original, float):
+                      return float(value)
+                  return value
+
+  graders:
+    - type: deterministic_tests
+      command: "pytest test_config.py -v"
+    - type: static_analysis
+      commands: ["ruff check config.py"]
+    - type: llm_rubric
+      rubric: "Does the implementation correctly handle: dot-notation access, nested keys, env var overrides with prefix, type coercion to match original types, set for new and existing keys, and deep-copy in to_dict? Is the code clean?"
+
+  tracked_metrics:
+    - n_turns
+    - n_tool_calls
+    - n_total_tokens
